@@ -7,6 +7,7 @@ import { useCallback, useState } from "react";
 import {
   Box,
   Button,
+  Checkbox,
   CheckboxCards,
   Flex,
   Text,
@@ -157,6 +158,7 @@ export function BattlePage({
 }: BattlePageProps) {
   const running = isBattleRunActive(battleRunStatus);
   const [firstClear, setFirstClear] = useState(false);
+  const [singleQuest, setSingleQuest] = useState(true);
   const freeQuest = server === "CN" && firstClear;
   const [pendingStart, setPendingStart] = useState<BattleStartRequest | null>(null);
   const [stopAfterCurrentRun, setStopAfterCurrentRun] = useState<number | null>(null);
@@ -184,7 +186,7 @@ export function BattlePage({
     return true;
   };
 
-  const launch = (command: string, request: BattleStartRequest | { projectId: string }, maxRuns: number | null) => {
+  const launch = (command: string, request: BattleStartRequest | { projectId: string; singleQuest: boolean }, maxRuns: number | null) => {
     onAutomationStart?.(maxRuns);
     invoke(command, request).catch((err) => {
       onLogEntry?.(`启动失败: ${String(err)}`);
@@ -200,7 +202,7 @@ export function BattlePage({
   const handleStart = () => {
     if (!selectedProject || !validateGrandServants()) return;
     if (freeQuest) {
-      launch("start_free_quest_automation", { projectId: selectedProject.id }, null);
+      launch("start_free_quest_automation", { projectId: selectedProject.id, singleQuest }, null);
       return;
     }
     // A project refresh or save response while the dialog is open must not
@@ -320,7 +322,14 @@ export function BattlePage({
           <Box className="battle-panel">
             <SectionHeading rail stacked english="FIRST CLEAR">开始前</SectionHeading>
             <Text as="p" size="2">请打开章节大地图并关闭地点列表。将使用当前项目的助战、编队和战斗设置，逐段完成未首通的自由本。</Text>
-            <Text as="p" size="2" color="gray">不会自动补充 AP。识别不确定时停止，请查看运行日志。</Text>
+            <Text as="label" size="2">
+              <Flex align="center" gap="2">
+                <Checkbox checked={singleQuest} disabled={running}
+                  onCheckedChange={(checked) => setSingleQuest(checked === true)} />
+                仅验证首个自由本，首通并返回地图后停止
+              </Flex>
+            </Text>
+            <Text as="p" size="2" color="gray">取消勾选可连续首通当前地图。不会自动补充 AP 或申请好友。识别不确定时停止，请查看运行日志。</Text>
           </Box>
         ) : <>
         <Box className="battle-panel">

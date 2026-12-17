@@ -231,12 +231,13 @@ pub(crate) fn start_automation(
 pub(crate) fn start_free_quest_automation(
     app: crate::ProfileApp,
     project_id: String,
+    single_quest: Option<bool>,
 ) -> Result<(), String> {
     start_desktop_battle(
         &app,
         project_id,
         RunSettingsPatch::default(),
-        DesktopWorkflow::FreeQuest,
+        DesktopWorkflow::FreeQuest { single: single_quest.unwrap_or(true) },
     )
 }
 
@@ -278,7 +279,7 @@ pub(crate) fn start_interlude_automation(
 
 pub(crate) enum DesktopWorkflow {
     Battle,
-    FreeQuest,
+    FreeQuest { single: bool },
     RankUpQuest(RankUpQuestWorkflowConfig),
     Interlude(InterludeWorkflowConfig),
 }
@@ -349,7 +350,8 @@ fn prepare_battle_start(
     }
     match workflow {
         DesktopWorkflow::Battle => {}
-        DesktopWorkflow::FreeQuest => {
+        DesktopWorkflow::FreeQuest { single } => {
+            config.single_free_quest = single;
             config.free_quest = true;
             config.ap_recovery_items.clear();
         }
@@ -378,7 +380,7 @@ fn prepare_battle_start(
     config.support_full_list_ocr_fallback = recognition_settings.support_full_list_ocr_fallback;
     config.unknown_screen_timeout_count = recognition_settings.unknown_screen_timeout_count;
     config.ap_recovery_confirm_wait_ms = recognition_settings.ap_recovery_confirm_wait_ms;
-    config.auto_friend_request = recognition_settings.auto_friend_request;
+    config.auto_friend_request = !config.free_quest && recognition_settings.auto_friend_request;
     Ok((config, snapshot))
 }
 

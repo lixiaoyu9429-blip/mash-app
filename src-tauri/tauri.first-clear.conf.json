@@ -1,4 +1,5 @@
 {
   "productName": "Mash First Clear",
-  "identifier": "com.xiaotongx.mash.firstclear"
+  "identifier": "com.xiaotongx.mash.firstclear",
+  "bundle": { "createUpdaterArtifacts": false }
 }

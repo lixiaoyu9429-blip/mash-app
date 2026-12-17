@@ -204,9 +204,22 @@ describe("BattlePage", () => {
     await user.click(screen.getByRole("radio", { name: /自由本首通/ }));
     expect(screen.queryByRole("spinbutton", { name: "重复次数" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "开始任务" }));
-    expect(invoke).toHaveBeenLastCalledWith("start_free_quest_automation", { projectId: PROJECT.id });
+    expect(invoke).toHaveBeenLastCalledWith("start_free_quest_automation", { projectId: PROJECT.id, singleQuest: true });
     expect(onAutomationStart).toHaveBeenCalledWith(null);
     expect(screen.getByRole("radio", { name: "当前关卡" })).toBeDisabled();
+  });
+
+  it("requires opting in to clear more than one quest", async () => {
+    const user = userEvent.setup();
+    renderBattlePage(PROJECT, undefined, null, "light", [], "CN");
+    await user.click(screen.getByRole("radio", { name: /自由本首通/ }));
+    const limit = screen.getByRole("checkbox", { name: /仅验证首个自由本/ });
+    expect(limit).toBeChecked();
+    await user.click(limit);
+    await user.click(screen.getByRole("button", { name: "开始任务" }));
+    expect(invoke).toHaveBeenLastCalledWith("start_free_quest_automation", {
+      projectId: PROJECT.id, singleQuest: false,
+    });
   });
 
   it.each(["JP", "TW"] as const)("does not offer first clear on %s", (server) => {

@@ -671,6 +671,10 @@ pub(crate) async fn check_application_update(
 ) -> Result<Option<ApplicationUpdateMetadata>, String> {
     use tauri::Manager;
 
+    // A test application must never offer the production Mash installer.
+    if webview.app_handle().config().identifier == "com.xiaotongx.mash.firstclear" {
+        return Ok(None);
+    }
     if !crate::profiles::windows::is_account_window(webview.label()) {
         return Err("请从账号窗口检查应用更新".into());
     }

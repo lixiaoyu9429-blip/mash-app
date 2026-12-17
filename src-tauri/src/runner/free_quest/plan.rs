@@ -16,6 +16,7 @@ pub(super) enum Step {
     EndRepeat,
     Settled(String),
     Finish,
+    Verified(String),
     NoAp,
 }
 
@@ -41,6 +42,8 @@ struct Exit {
 
 pub(super) struct Plan {
     ordinary: bool,
+    single: bool,
+    target: Option<(String, String)>,
     phase: Phase,
     chapter: Option<String>,
     place: String,
@@ -61,6 +64,8 @@ impl Plan {
     pub(super) fn new(ordinary: bool) -> Self {
         Self {
             ordinary,
+            single: false,
+            target: None,
             phase: if ordinary { Phase::Plain } else { Phase::Map },
             chapter: None,
             place: String::new(),
@@ -76,6 +81,18 @@ impl Plan {
             sweep: Sweep::default(),
             battle_seen: false,
         }
+    }
+
+    pub(super) fn limit_to_first(mut self, single: bool) -> Self {
+        self.single = single;
+        self
+    }
+
+    // A single quest can require several independent battles. Keep the
+    // original place and row pinned even when the card order changes.
+    fn cleared_target(&self) -> Option<&str> {
+        let key = self.target.as_ref()?;
+        (self.confirmed.get(key) == Some(&3)).then_some(key.1.as_str())
     }
 
     fn transition(&mut self, phase: Phase) {
@@ -266,6 +283,12 @@ impl Plan {
             Map => {}
             _ => return Err("地点列表意外关闭".into()),
         }
+        if let Some(name) = self.cleared_target() {
+            return Ok(Step::Verified(name.to_owned()));
+        }
+        if self.target.is_some() {
+            return Err("单关验证期间未确认首通，禁止切换地点".into());
+        }
         if let Some(node) = nodes.iter().find(|n| !self.visited.contains(&n.name)) {
             if self.visited.len() >= 80 {
                 return Err("地图地点数达到安全上限".into());
@@ -317,9 +340,22 @@ impl Plan {
                 return Ok(Step::Settled(message));
             }
         }
+        if let Some(name) = self.cleared_target() {
+            if rows.iter().any(|r| r.name == name && r.progress != 3) {
+                return Err("已首通的关卡进度发生变化".into());
+            }
+            self.transition(Closing);
+            return Ok(Step::Close);
+        }
         if self.list.start(top) {
             if self.pending.is_none() {
-                if let Some(row) = rows.iter().find(|r| r.progress < 3) {
+                if let Some(row) = rows.iter().find(|r| {
+                    r.progress < 3
+                        && self
+                            .target
+                            .as_ref()
+                            .is_none_or(|(place, name)| place == &self.place && name == &r.name)
+                }) {
                     if row.name.is_empty() || !(0.23..0.75).contains(&row.y) {
                         return Err("自由本名称或卡片位置异常".into());
                     }
@@ -334,6 +370,9 @@ impl Plan {
                     if self.attempted.len() >= 240 || !self.attempted.insert(key) {
                         return Err("重复的自由本进度或已达到出击上限".into());
                     }
+                    if self.single && self.target.is_none() {
+                        self.target = Some((self.place.clone(), row.name.clone()));
+                    }
                     self.pending = Some((row.name.clone(), row.progress));
                     self.exit = Exit::default();
                     self.battle_seen = false;
@@ -342,7 +381,7 @@ impl Plan {
                 }
             }
             if bottom {
-                if self.pending.is_some() {
+                if self.pending.is_some() || self.target.is_some() {
                     return Err("已返回地点，但未找到原自由本，无法确认进度".into());
                 }
                 self.transition(Closing);

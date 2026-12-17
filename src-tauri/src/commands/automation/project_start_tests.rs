@@ -199,10 +199,11 @@ fn first_clear_does_not_persist_overrides_or_inherit_repeats_or_refills() {
     let start = BattleStart::Desktop {
         project_id: project.id.clone(),
         overrides: RunSettingsPatch::default(),
-        workflow: DesktopWorkflow::FreeQuest,
+        workflow: DesktopWorkflow::FreeQuest { single: true },
     };
     let (config, _) = prepare_battle_start(dir.path(), start, Default::default()).unwrap();
-    assert!(config.free_quest && !config.repeat_mission);
+    assert!(config.free_quest && config.single_free_quest && !config.repeat_mission);
+    assert!(!config.auto_friend_request);
     assert!(config.max_mission_runs.is_none() && config.ap_recovery_items.is_empty());
     assert!(config.rank_up_quest.is_none() && config.interlude.is_none());
     assert_eq!(std::fs::read(path).unwrap(), before);

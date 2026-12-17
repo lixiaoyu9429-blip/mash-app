@@ -11,8 +11,8 @@ mod tests;
 pub(super) struct Chapter(Plan);
 
 impl Chapter {
-    pub(super) fn new(ordinary: bool) -> Self {
-        Self(Plan::new(ordinary))
+    pub(super) fn new(ordinary: bool, single: bool) -> Self {
+        Self(Plan::new(ordinary).limit_to_first(single))
     }
 }
 
@@ -43,6 +43,14 @@ impl Runner {
             Step::Delegate => return Ok(false),
             Step::Inspect => unreachable!(),
             Step::Wait => return Ok(true),
+            Step::Verified(name) => {
+                self.emit(
+                    tag,
+                    &format!("已确认「{name}」首通并返回章节地图，单关验证结束"),
+                );
+                self.run
+                    .finish_after_settlement(self.should_stop_after_current());
+            }
             Step::Finish => {
                 self.emit(tag, "本轮地图扫描已结束，未再发现可确认的首通目标");
                 self.run

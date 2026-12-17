@@ -129,10 +129,7 @@ fn ordinary_cn_fallback_uses_two_map_frames_then_settles_without_a_tap() {
     let mut r = Replay(Plan::new(true), 0);
     assert_eq!(r.0.route(Unknown), Ok(Step::Delegate));
     assert_eq!(r.0.route(BattleResultLoot), Ok(Step::Delegate));
-    assert!(matches!(
-        r.pair(list("甲", Some(3))),
-        Ok(Step::Settled(_))
-    ));
+    assert!(matches!(r.pair(list("甲", Some(3))), Ok(Step::Settled(_))));
     let mut ordinary = Plan::new(true);
     ordinary.route(BattleResultLoot).unwrap();
     assert_eq!(ordinary.route(BattleResultContinue), Ok(Step::Delegate));
@@ -279,4 +276,64 @@ fn stale_row_cannot_reenter_a_confirmed_clear() {
     r.win();
     assert!(matches!(r.pair(list("甲", Some(3))), Ok(Step::Settled(_))));
     assert!(r.pair(list("甲", Some(2))).is_err());
+}
+
+#[test]
+fn single_quest_pins_the_name_across_reordering_and_stops_on_the_map() {
+    let mut r = Replay(Plan::new(false).limit_to_first(true), 0);
+    assert!(matches!(
+        r.pair(map(&["甲", "乙"], 0.3)),
+        Ok(Step::Open(..))
+    ));
+    assert!(matches!(r.pair(list("甲", Some(0))), Ok(Step::Enter(..))));
+    for progress in 1..=3 {
+        r.win();
+        let mut page = list("甲", Some(progress));
+        if let QuestPage::Detail { rows, .. } = &mut page {
+            rows.insert(
+                0,
+                FreeRow {
+                    name: "另一关".into(),
+                    progress: 0,
+                    y: 0.53,
+                },
+            );
+        }
+        assert!(matches!(r.pair(page.clone()), Ok(Step::Settled(_))));
+        let next = r.pair(page).unwrap();
+        if progress == 3 {
+            assert_eq!(next, Step::Close);
+        } else {
+            assert_eq!(next, Step::Enter("宅邸残迹".into(), 0.26));
+        }
+    }
+    assert_eq!(
+        r.pair(map(&["乙"], 0.4)),
+        Ok(Step::Verified("宅邸残迹".into()))
+    );
+}
+
+#[test]
+fn single_quest_will_not_switch_targets_when_the_original_row_disappears() {
+    let mut r = Replay(Plan::new(false).limit_to_first(true), 0);
+    r.pair(map(&["甲"], 0.3)).unwrap();
+    r.pair(list("甲", Some(1))).unwrap();
+    r.win();
+    r.pair(list("甲", Some(2))).unwrap();
+    let mut other = list("甲", Some(0));
+    if let QuestPage::Detail { rows, .. } = &mut other {
+        rows[0].name = "另一关".into();
+    }
+    assert!(r.pair(other).is_err());
+}
+
+#[test]
+fn single_quest_reward_then_bare_map_does_not_open_another_location() {
+    let mut r = Replay(Plan::new(false).limit_to_first(true), 0);
+    r.pair(map(&["甲"], 0.3)).unwrap();
+    r.pair(list("甲", Some(2))).unwrap();
+    r.win();
+    assert_eq!(r.pair(QuestPage::Reward { y: 0.9 }), Ok(Step::Reward(0.9)));
+    assert!(matches!(r.pair(map(&["乙"], 0.4)), Ok(Step::Settled(_))));
+    assert!(matches!(r.pair(map(&["乙"], 0.4)), Ok(Step::Verified(_))));
 }
