@@ -103,10 +103,13 @@ impl Plan {
 
     fn wait(&mut self, reason: &str) -> Result<Step, String> {
         self.waiting += 1;
-        let limit = if self.phase == Phase::Departing {
-            36
-        } else {
-            12
+        let limit = match self.phase {
+            Phase::Departing => 36,
+            // Loot fades out before the first-clear prompt animates in.
+            // A candidate on the last poll gets one more frame to agree.
+            // Do not reset the counter on changing candidates.
+            Phase::Returning => 36 + u32::from(self.previous.is_some()),
+            _ => 12,
         };
         if self.waiting >= limit {
             return Err(format!(

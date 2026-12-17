@@ -39,20 +39,18 @@ fn list(name: &str, progress: Option<u8>) -> QuestPage {
 }
 
 impl Replay {
+    fn frame(&mut self, page: QuestPage) -> Result<Step, String> {
+        assert_eq!(self.0.route(Unknown)?, Step::Inspect);
+        self.1 += 1;
+        self.0.observe(QuestFrame {
+            page,
+            frame_id: self.1,
+        })
+    }
+
     fn pair(&mut self, page: QuestPage) -> Result<Step, String> {
-        for i in 0..2 {
-            assert_eq!(self.0.route(Unknown)?, Step::Inspect);
-            self.1 += 1;
-            let action = self.0.observe(QuestFrame {
-                page: page.clone(),
-                frame_id: self.1,
-            })?;
-            if i == 1 {
-                return Ok(action);
-            }
-            assert_eq!(action, Step::Wait);
-        }
-        unreachable!()
+        assert_eq!(self.frame(page.clone())?, Step::Wait);
+        self.frame(page)
     }
 
     fn started() -> Self {
@@ -176,6 +174,57 @@ fn no_unchanged_progress_reentry_and_no_premature_success() {
 }
 
 #[test]
+fn late_first_clear_reward_needs_two_fresh_frames_and_only_one_tap() {
+    for ordinary in [false, true] {
+        let mut r = if ordinary {
+            let mut r = Replay(Plan::new(true), 0);
+            assert_eq!(r.0.route(BattleResultLoot), Ok(Step::Delegate));
+            r
+        } else {
+            let mut r = Replay::started();
+            r.win();
+            r
+        };
+        // The animation can consume eleven polls before the prompt appears.
+        for _ in 0..11 {
+            assert_eq!(
+                r.frame(QuestPage::Unknown {
+                    reason: "奖励动画".into()
+                }),
+                Ok(Step::Wait)
+            );
+        }
+        let reward = QuestPage::Reward { y: 0.9 };
+        assert_eq!(r.frame(reward.clone()), Ok(Step::Wait));
+        assert_eq!(r.frame(reward.clone()), Ok(Step::Reward(0.9)));
+        assert_eq!(r.pair(reward), Ok(Step::Wait));
+        assert!(matches!(r.pair(list("甲", Some(3))), Ok(Step::Settled(_))));
+    }
+}
+
+#[test]
+fn returning_allows_one_final_confirmation_but_never_unbounded_retries() {
+    for confirm in [true, false] {
+        let mut r = Replay::started();
+        r.win();
+        for _ in 0..35 {
+            assert_eq!(
+                r.frame(QuestPage::Unknown {
+                    reason: "过渡".into()
+                }),
+                Ok(Step::Wait)
+            );
+        }
+        assert_eq!(r.frame(QuestPage::Reward { y: 0.9 }), Ok(Step::Wait));
+        if confirm {
+            assert_eq!(r.frame(QuestPage::Reward { y: 0.9 }), Ok(Step::Reward(0.9)));
+        } else {
+            assert!(r.frame(list("甲", Some(1))).is_err());
+        }
+    }
+}
+
+#[test]
 fn repeated_frames_unconfirmed_pages_and_missing_support_are_bounded() {
     let mut r = Replay::started();
     for _ in 1..36 {
@@ -184,7 +233,7 @@ fn repeated_frames_unconfirmed_pages_and_missing_support_are_bounded() {
     assert!(r.0.route(Unknown).is_err());
     let mut r = Replay::started();
     r.win();
-    for id in 1..12 {
+    for id in 1..36 {
         let page = QuestPage::Unknown {
             reason: "动画或遮挡".into(),
         };
@@ -199,8 +248,10 @@ fn repeated_frames_unconfirmed_pages_and_missing_support_are_bounded() {
     assert!(r
         .0
         .observe(QuestFrame {
-            frame_id: 16,
-            page: map(&[], 0.5)
+            frame_id: 40,
+            page: QuestPage::Unknown {
+                reason: "动画或遮挡".into()
+            }
         })
         .is_err());
     let mut plan = Plan::new(false);
