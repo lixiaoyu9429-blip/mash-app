@@ -185,3 +185,25 @@ fn rank_and_interlude_use_their_own_workflows_without_inheriting_repeats() {
         assert_eq!(run.ap_recovery_limits.gold, Some(1));
     }
 }
+
+#[test]
+fn first_clear_does_not_persist_overrides_or_inherit_repeats_or_refills() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut project = new_project("自由本".into(), false, GrandClass::Saber);
+    project.repeat_mode = Some(ProjectRepeatMode::Count);
+    project.repeat_count = Some(99);
+    project.ap_recovery_items = vec![Rainbow, Gold];
+    let path = dir.path().join("projects.json");
+    write_projects_to_path(&path, std::slice::from_ref(&project)).unwrap();
+    let before = std::fs::read(&path).unwrap();
+    let start = BattleStart::Desktop {
+        project_id: project.id.clone(),
+        overrides: RunSettingsPatch::default(),
+        workflow: DesktopWorkflow::FreeQuest,
+    };
+    let (config, _) = prepare_battle_start(dir.path(), start, Default::default()).unwrap();
+    assert!(config.free_quest && !config.repeat_mission);
+    assert!(config.max_mission_runs.is_none() && config.ap_recovery_items.is_empty());
+    assert!(config.rank_up_quest.is_none() && config.interlude.is_none());
+    assert_eq!(std::fs::read(path).unwrap(), before);
+}

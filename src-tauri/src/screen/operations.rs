@@ -473,6 +473,7 @@ impl SidecarClient {
 
 mod battle;
 mod enhancement;
+mod free_quest;
 mod interlude;
 mod rank_up_quest;
 mod support;

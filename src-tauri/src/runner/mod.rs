@@ -12,6 +12,7 @@ mod coords;
 mod diagnostics;
 mod engine;
 mod fault_injection;
+mod free_quest;
 mod grand;
 mod interlude;
 mod party;
@@ -169,6 +170,7 @@ pub struct Runner {
     sidecar: Option<SidecarClient>,
     sidecar_cache: Arc<Mutex<Option<SidecarClient>>>,
     config: RunConfig,
+    chapter: Option<free_quest::Chapter>,
     rank_up_quest: Option<RankUpQuestRuntime>,
     interlude: Option<InterludeRuntime>,
     scenes: Vec<BattleScene>,
@@ -247,12 +249,15 @@ impl Runner {
         let touch = touch::build(&adb, &sidecar, &app_handle, (screen_w, screen_h));
         let rank_up_quest = config.rank_up_quest.clone().map(RankUpQuestRuntime::new);
         let interlude = config.interlude.map(InterludeRuntime::new);
+        let chapter = (server == Server::Cn && rank_up_quest.is_none() && interlude.is_none())
+            .then(|| free_quest::Chapter::new(!config.free_quest));
         Self {
             diagnostic_adb: adb,
             touch,
             sidecar: Some(sidecar),
             sidecar_cache,
             config,
+            chapter,
             rank_up_quest,
             interlude,
             scenes,

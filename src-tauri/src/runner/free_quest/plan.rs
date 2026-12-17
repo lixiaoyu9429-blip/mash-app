@@ -1,0 +1,354 @@
+//! Per-run navigation. Only the engine issues input; this module is replayable.
+use super::scan::{stable, Drag, ListScan, Sweep};
+use crate::screen::{FreeRow, MapNode, QuestFrame, QuestPage, Screen};
+use std::collections::HashSet;
+
+#[derive(Debug, PartialEq)]
+pub(super) enum Step {
+    Delegate,
+    Inspect,
+    Wait,
+    Open(String, f64, f64),
+    Enter(String, f64),
+    Scroll(Drag),
+    Close,
+    Reward(f64),
+    EndRepeat,
+    Settled(String),
+    Finish,
+    NoAp,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Phase {
+    // Ordinary CN battle: watch for a non-repeat settlement exit only.
+    Plain,
+    Map,
+    Opening,
+    List,
+    Closing,
+    Departing,
+    InQuest,
+    Returning,
+}
+
+#[derive(Default)]
+struct Exit {
+    saw_loot: bool,
+    reward: bool,
+    repeat_closed: bool,
+}
+
+pub(super) struct Plan {
+    ordinary: bool,
+    phase: Phase,
+    chapter: Option<String>,
+    place: String,
+    visited: HashSet<String>,
+    attempted: HashSet<(String, String, u8)>,
+    confirmed: std::collections::HashMap<(String, String), u8>,
+    pending: Option<(String, u8)>,
+    previous: Option<QuestPage>,
+    last_id: u64,
+    waiting: u32,
+    exit: Exit,
+    list: ListScan,
+    sweep: Sweep,
+    battle_seen: bool,
+}
+
+impl Plan {
+    pub(super) fn new(ordinary: bool) -> Self {
+        Self {
+            ordinary,
+            phase: if ordinary { Phase::Plain } else { Phase::Map },
+            chapter: None,
+            place: String::new(),
+            visited: HashSet::new(),
+            attempted: HashSet::new(),
+            confirmed: Default::default(),
+            pending: None,
+            previous: None,
+            last_id: 0,
+            waiting: 0,
+            exit: Exit::default(),
+            list: ListScan::default(),
+            sweep: Sweep::default(),
+            battle_seen: false,
+        }
+    }
+
+    fn transition(&mut self, phase: Phase) {
+        self.phase = phase;
+        self.waiting = 0;
+        self.previous = None;
+    }
+
+    fn wait(&mut self, reason: &str) -> Result<Step, String> {
+        self.waiting += 1;
+        let limit = if self.phase == Phase::Departing {
+            36
+        } else {
+            12
+        };
+        if self.waiting >= limit {
+            return Err(format!(
+                "{:?} 等待超时，{}（{}）",
+                self.phase, reason, self.place
+            ));
+        }
+        Ok(Step::Wait)
+    }
+
+    pub(super) fn route(&mut self, screen: Screen) -> Result<Step, String> {
+        use Phase::*;
+        use Screen::*;
+        if screen != Unknown {
+            self.previous = None;
+        }
+        if self.ordinary {
+            // A regular repeat prompt is still owned by the standard handler.
+            match screen {
+                BattleResultLoot | BattleResultFriendRequest => {
+                    if self.phase != Returning {
+                        self.exit = Exit::default();
+                        self.transition(Returning);
+                    }
+                    self.exit.saw_loot = true;
+                }
+                Unknown if self.phase == Returning => return Ok(Step::Inspect),
+                Unknown => {}
+                _ => self.transition(Plain),
+            }
+            return Ok(Step::Delegate);
+        }
+        match (self.phase, screen) {
+            (Map | Opening | Closing | List | Returning, Unknown) => Ok(Step::Inspect),
+            (Departing, Unknown) => self.wait("未进入助战页"),
+            (Departing, SupportSelect) => {
+                self.transition(InQuest);
+                Ok(Step::Delegate)
+            }
+            (Departing | InQuest, APRecovery) => Ok(Step::NoAp),
+            (
+                InQuest,
+                SupportSelect | TeamConfirm | TeamChange | OwnedGrandCePopup | ServantSelect,
+            ) if !self.battle_seen => Ok(Step::Delegate),
+            (InQuest, Battle | Attack) => {
+                self.battle_seen = true;
+                Ok(Step::Delegate)
+            }
+            (InQuest, Unknown) => Ok(Step::Delegate),
+            (InQuest, BattleResultBond | BattleResultExp) if self.battle_seen => Ok(Step::Delegate),
+            (InQuest, BattleResultLoot) if self.battle_seen => {
+                self.exit.saw_loot = true;
+                self.transition(Returning);
+                Ok(Step::Delegate)
+            }
+            (Returning, BattleResultLoot | BattleResultFriendRequest) if !self.exit.reward => {
+                Ok(Step::Delegate)
+            }
+            (Returning, BattleResultContinue) if !self.exit.reward => {
+                if self.exit.repeat_closed {
+                    self.wait("结束连续出击后画面未切换")
+                } else {
+                    self.exit.repeat_closed = true;
+                    Ok(Step::EndRepeat)
+                }
+            }
+            _ => Err(format!(
+                "自由本 {:?} 阶段出现非预期画面 {screen:?}",
+                self.phase
+            )),
+        }
+    }
+
+    pub(super) fn observe(&mut self, frame: QuestFrame) -> Result<Step, String> {
+        use QuestPage::*;
+        if frame.frame_id <= self.last_id {
+            self.previous = None;
+            return self.wait("视频帧未更新");
+        }
+        self.last_id = frame.frame_id;
+        if let Unknown { reason } = frame.page {
+            self.previous = None;
+            return self.wait(&reason);
+        }
+        if !self
+            .previous
+            .as_ref()
+            .is_some_and(|p| stable(p, &frame.page))
+        {
+            self.previous = Some(frame.page);
+            return self.wait("等待两帧一致的识别结果");
+        }
+        self.previous = None;
+        if let Reward { y } = frame.page {
+            if self.phase != Phase::Returning || !self.exit.saw_loot || !(0.85..0.98).contains(&y) {
+                return Err("非结算阶段或异常奖励按钮".into());
+            }
+            if self.exit.reward {
+                return self.wait("奖励页未退出，不再点击");
+            }
+            self.exit.reward = true;
+            self.waiting = 0;
+            return Ok(Step::Reward(y));
+        }
+        if self.ordinary {
+            // Match the ordinary battle's one settlement, never start a map scan.
+            return Ok(Step::Settled("已确认返回地图，结束当前任务".into()));
+        }
+        let chapter = match &frame.page {
+            Map { chapter, .. } | Detail { chapter, .. } => chapter,
+            _ => unreachable!(),
+        };
+        if chapter.is_empty() || self.chapter.get_or_insert_with(|| chapter.clone()) != chapter {
+            return Err("章节标题改变，禁止跨章节操作".into());
+        }
+        match frame.page {
+            Map { view, nodes, .. } => self.map(view, nodes),
+            Detail {
+                place,
+                view,
+                top,
+                bottom,
+                rows,
+                ..
+            } => {
+                if self.place.is_empty() || place != self.place {
+                    return Err(format!("地点不符，期望「{}」，实际「{place}」", self.place));
+                }
+                self.detail(view, top, bottom, rows)
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    fn open(&mut self, node: &MapNode) -> Result<Step, String> {
+        if node.name.is_empty()
+            || !(0.08..0.96).contains(&node.x)
+            || !(0.12..0.86).contains(&node.y)
+        {
+            return Err("地图地点或点击位置异常".into());
+        }
+        self.place = node.name.clone();
+        self.transition(Phase::Opening);
+        self.list = ListScan::default();
+        self.sweep.recentered();
+        Ok(Step::Open(node.name.clone(), node.x, node.y))
+    }
+
+    fn map(&mut self, view: String, nodes: Vec<MapNode>) -> Result<Step, String> {
+        use Phase::*;
+        match self.phase {
+            Opening => return self.wait("点击地点后未见对应列表"),
+            Closing => {
+                self.visited.insert(std::mem::take(&mut self.place));
+                self.transition(Map);
+            }
+            Returning => {
+                if self.exit.reward {
+                    // Final reward and a stable map suffice. If the badge remains
+                    // (another quest), inspect it again with the attempt ledger.
+                    let (name, _) = self.pending.take().ok_or("缺少待确认的自由本")?;
+                    self.confirmed.insert((self.place.clone(), name.clone()), 3);
+                    self.transition(Map);
+                    return Ok(Step::Settled(format!("「{name}」已领取奖励并返回地图")));
+                }
+                // Some stages return to the bare map. Open only the SAME place
+                // and verify progress before recording a round or entering again.
+                let node = nodes
+                    .iter()
+                    .find(|n| n.name == self.place)
+                    .ok_or("返回地图后未看到原地点，无法核实首次报酬")?;
+                return self.open(node);
+            }
+            Map => {}
+            _ => return Err("地点列表意外关闭".into()),
+        }
+        if let Some(node) = nodes.iter().find(|n| !self.visited.contains(&n.name)) {
+            if self.visited.len() >= 80 {
+                return Err("地图地点数达到安全上限".into());
+            }
+            return self.open(node);
+        }
+        self.waiting = 0;
+        Ok(self.sweep.advance(view)?.map_or(Step::Finish, Step::Scroll))
+    }
+
+    fn detail(
+        &mut self,
+        view: String,
+        top: bool,
+        bottom: bool,
+        rows: Vec<FreeRow>,
+    ) -> Result<Step, String> {
+        use Phase::*;
+        match self.phase {
+            Closing => return self.wait("关闭地点后没有返回地图"),
+            Opening | Returning => {
+                self.list = ListScan::default();
+                self.transition(List);
+            }
+            List => {}
+            _ => return Err("请从已打开的章节大地图启动，并先关闭地点列表".into()),
+        }
+        self.waiting = 0;
+        // The game can restore a scrolled list after combat. Look for the exact
+        // row first, otherwise seek the top and search with overlap.
+        if let Some((name, before)) = &self.pending {
+            if let Some(row) = rows.iter().find(|r| &r.name == name) {
+                if row.progress <= *before
+                    || row.progress > 3
+                    || (self.exit.reward && row.progress != 3)
+                {
+                    return Err(format!("「{name}」进度未推进或奖励冲突，停止重入"));
+                }
+                let note = if row.progress == 3 {
+                    "已首通"
+                } else {
+                    "进度已推进"
+                };
+                let message = format!("已返回「{}」，「{name}」{note}", self.place);
+                self.confirmed
+                    .insert((self.place.clone(), name.clone()), row.progress);
+                self.pending = None;
+                self.list = ListScan::default();
+                return Ok(Step::Settled(message));
+            }
+        }
+        if self.list.start(top) {
+            if self.pending.is_none() {
+                if let Some(row) = rows.iter().find(|r| r.progress < 3) {
+                    if row.name.is_empty() || !(0.23..0.75).contains(&row.y) {
+                        return Err("自由本名称或卡片位置异常".into());
+                    }
+                    if self
+                        .confirmed
+                        .get(&(self.place.clone(), row.name.clone()))
+                        .is_some_and(|progress| *progress != row.progress)
+                    {
+                        return Err("已确认的关卡进度发生变化，停止重入".into());
+                    }
+                    let key = (self.place.clone(), row.name.clone(), row.progress);
+                    if self.attempted.len() >= 240 || !self.attempted.insert(key) {
+                        return Err("重复的自由本进度或已达到出击上限".into());
+                    }
+                    self.pending = Some((row.name.clone(), row.progress));
+                    self.exit = Exit::default();
+                    self.battle_seen = false;
+                    self.transition(Departing);
+                    return Ok(Step::Enter(row.name.clone(), row.y));
+                }
+            }
+            if bottom {
+                if self.pending.is_some() {
+                    return Err("已返回地点，但未找到原自由本，无法确认进度".into());
+                }
+                self.transition(Closing);
+                return Ok(Step::Close);
+            }
+        }
+        Ok(Step::Scroll(self.list.scroll(view)?))
+    }
+}

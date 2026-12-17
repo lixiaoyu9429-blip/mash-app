@@ -163,7 +163,9 @@ impl Runner {
 
             self.resolve_pending_ap_recovery(screen);
 
-            if self.handle_interlude_screen(screen)? {
+            // Route CN map/settlement evidence before any fallback tap, even when
+            // the generic classifier still reports Unknown after the loot page.
+            if self.handle_chapter_screen(screen)? || self.handle_interlude_screen(screen)? {
                 let finished = matches!(*self.run.state.lock().unwrap(), RunnerState::Finished);
                 if finished {
                     self.emit("", "自动化已完成");
@@ -200,7 +202,10 @@ impl Runner {
 
             // Battle needs an attack-button probe first; other observations
             // either keep animation skips running (Unknown) or stop them.
-            if screen != Screen::Battle && !self.skip_attack_animation_if_due(screen, false) {
+            if screen != Screen::Battle
+                && !(self.config.free_quest && screen == Screen::Unknown)
+                && !self.skip_attack_animation_if_due(screen, false)
+            {
                 return Ok(());
             }
 
@@ -385,7 +390,10 @@ impl Runner {
                         "Unknown",
                         &unknown_screen_wait_message(self.server, unknown_count, timeout),
                     );
-                    if self.interlude.is_none() && is_battle_result_screen(last_detected_screen) {
+                    if self.interlude.is_none()
+                        && !self.config.free_quest
+                        && is_battle_result_screen(last_detected_screen)
+                    {
                         self.emit_debug("Unknown", "结算页可能被弹窗遮挡，尝试点击跳过区域");
                         if self.tap_at("Unknown", BATTLE_RESULT_POPUP_SKIP) {
                             thread::sleep(ACTION_DELAY);

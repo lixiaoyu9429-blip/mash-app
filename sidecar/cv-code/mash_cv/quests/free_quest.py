@@ -1,0 +1,235 @@
+"""CN chapter maps. Read one frame, never navigate or cache visits here.
+
+The orange notification and grey infinity probes build on Softspok's
+mash-app PR #143 (MIT). A badge is only a reason to inspect a named place.
+"""
+import re
+import unicodedata
+from dataclasses import dataclass
+
+import cv2
+import numpy as np
+
+from mash_cv.core.text import _ocr_region
+from mash_cv.detection.elements import _find_element_by_name
+
+# All pixel measurements below refer to a normalized 1920 x 1080 game frame.
+WIDTH, HEIGHT = 1920, 1080
+FULL = {"x": 0, "y": 0, "w": 1, "h": 1}
+NON_FREE = re.compile(r"主线|主线关卡|幕间|强化|灵衣|活动关卡|限时|期间限定|开放时间|剩余时间|"
+                      r"mainquest|interlude|rankup|eventquest|limited|限期|时间限定|剩余\d+[天日小时分]|\d+[天日小时分]后结束")
+CHAPTER = re.compile(r"特异点|异闻带|序章|终章|奏章|断章|亚种|ordealcall|lostbelt|"
+                     r"singularity|epicofremnant|亜種|pseudosingularity|a\.d\.|b\.c\.")
+
+
+class Uncertain(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class Word:
+    text: str
+    x: float
+    y: float
+    score: float
+    left: float
+
+    @classmethod
+    def read(cls, fragment):
+        r = fragment["region"]
+        text = re.sub(r"\s+", "", unicodedata.normalize("NFKC", fragment["text"])).lower()
+        return cls(text, r["x"] + r["w"] / 2, r["y"] + r["h"] / 2,
+                   fragment["ocrConfidence"], r["x"])
+
+
+def _one(words, description):
+    if len(words) != 1 or words[0].score < 0.86:
+        raise Uncertain(description)
+    return words[0].text
+
+
+def _view_id(crop, *, detail=False):
+    # Only for stability and drag boundaries. This is NOT the place/quest ID.
+    small = cv2.resize(cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY), (33, 16),
+                       interpolation=cv2.INTER_AREA)
+    # Dark terrain animates through the translucent panel. Suppress small
+    # gradients there, but retain detail when scanning a bright, empty map.
+    gradients = np.diff(small.astype(np.int16), axis=1)
+    return np.packbits(gradients > (6 if detail else 0)).tobytes().hex()
+
+
+def unchanged(before, after):
+    if before.shape != after.shape:
+        return False
+    first, last = (cv2.resize(img, (320, 180), interpolation=cv2.INTER_AREA)
+                   for img in (before, after))
+    delta = cv2.absdiff(first, last).max(axis=2)
+    return (delta > 45).mean() < .025
+
+
+def _nodes(img, words):
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    mask = cv2.inRange(hsv, (0, 110, 145), (23, 255, 255))
+    mask |= cv2.inRange(hsv, (172, 110, 145), (179, 255, 255))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    nodes = []
+    for contour in contours:
+        x, y, w, h = cv2.boundingRect(contour)
+        bx, by = (x + w / 2) / WIDTH, (y + h / 2) / HEIGHT
+        if not (36 <= w <= 80 and .83 <= w / h <= 1.18
+                and .12 < bx < .985 and .075 < by < .79):
+            continue
+        if (bx < .17 and by < .23) or (bx < .49 and by > .68) or (bx > .8 and by > .70):
+            continue  # HUD counters or covered tap targets
+        if cv2.contourArea(contour) / (w * h) < .61:
+            continue
+        core = img[y+h//5:y+4*h//5, x+w//5:x+4*w//5]
+        if (core.min(axis=2) > 180).mean() < .018:
+            continue  # number inside the badge
+        # A permanent label is more stable under camera motion than the icon.
+        labels = [t for t in words if abs(t.x - (bx - .034)) < .042
+                  and .112 < t.y - by < .242 and t.text not in ("上一次", "上次执行")
+                  and re.search(r"[\u4e00-\u9fffA-Za-z]", t.text)]
+        if any(NON_FREE.search(t.text) for t in labels):
+            continue
+        name = _one(labels, "红点对应的地点名称无法唯一确认")
+        if any(n["name"] == name for n in nodes):
+            raise Uncertain("多个地点名称相同")
+        nodes.append({"name": name, "x": round(bx - .034, 4), "y": round(by + .066, 4)})
+    return sorted(nodes, key=lambda n: (n["y"], n["x"]))
+
+
+def _infinity(mask):
+    contours, links = cv2.findContours(mask, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
+    if links is None:
+        return False
+    for i, c in enumerate(contours):
+        x, y, w, h = cv2.boundingRect(c)
+        if not (60 <= w <= 87 and 42 <= h <= 68 and 1.1 < w / h < 1.65):
+            continue
+        holes = [cv2.boundingRect(inner) for inner, link in zip(contours, links[0])
+                 if link[3] == i and cv2.contourArea(inner) > .025 * w * h]
+        if len(holes) == 2 and abs(holes[0][0] - holes[1][0]) > w * .3:
+            return True
+    return False
+
+
+def _progress(img, y):
+    center = round(HEIGHT * (y + .040))
+    hsv = cv2.cvtColor(img[center-35:center+35, 1358:1536], cv2.COLOR_BGR2HSV)
+    grey = cv2.inRange(hsv, (0, 0, 60), (179, 55, 186))
+    blue = cv2.inRange(hsv, (84, 92, 140), (116, 255, 255))
+    lit, unlit = (_infinity(mask[:, 85:]) for mask in (blue, grey))
+    if lit == unlit:
+        raise Uncertain("无法确认任务进行度的无穷符号")
+    arrows = []
+    for a, b in ((0, 38), (41, 82)):
+        values = [float((mask[6:-6, a:b] > 0).mean()) for mask in (blue, grey)]
+        if max(values) < .35 or min(values) > .18:
+            raise Uncertain("无法区分进度箭头")
+        arrows.append(values[0] > values[1])
+    if arrows == [False, True] or (lit and not all(arrows)):
+        raise Uncertain("任务进行度矛盾")
+    return 3 if lit else sum(arrows)
+
+
+def _scroll(img):
+    # Position of the white thumb, ignoring the two pointed caps.
+    track = (img[160:861, 1880:1890].min(axis=2) > 178).mean(axis=1) > .65
+    indices = np.flatnonzero(track)
+    if len(indices) < 20 or np.diff(indices).max() > 5:
+        raise Uncertain("无法确认地点列表滚动条")
+    return bool(indices[0] <= 4), bool(indices[-1] >= len(track)-5)
+
+
+def _rows(img, words, *, bottom=True):
+    # Bind all evidence to the same progress label, never borrow the title,
+    # first reward or infinity from an adjacent card.
+    panel = [t for t in words if .48 < t.x < .975 and .12 < t.y < .89]
+    anchors = [t for t in panel if t.text == "任务进行度"
+               and .715 < t.x < .795 and t.score >= .82 and .215 < t.y < .80]
+    if not anchors:
+        raise Uncertain("未找到完整的任务进行度")
+    rows = []
+    for anchor in anchors:
+        y = anchor.y
+        card = [t for t in panel if -.104 < t.y-y < .117]
+        badge = sorted([t for t in card if .493 < t.x < .588 and abs(t.y-y) < .062
+                        and t.score >= .82], key=lambda t: t.y)
+        label = "".join(t.text for t in badge)
+        free = label in ("freequest", "自由关卡")
+        # AP discounts also show a campaign duration on permanent free quests.
+        note = "".join(t.text for t in card if not t.text.startswith("首次通关前消耗ap"))
+        if NON_FREE.search(note) or "举办期间" in note:
+            continue
+        if y >= .747 and not bottom:
+            continue  # the next overlapping scroll will expose the full card
+        if not free:
+            raise Uncertain("无法唯一确认关卡类型")
+        if not (.233 < y < .747):
+            raise Uncertain("自由本卡片位于列表边缘")
+        title = _one([t for t in card if .585 < t.left < .65 and -.084 < t.y-y < -.045],
+                     "无法唯一确认自由本标题")
+        progress = _progress(img, y)
+        reward = [t.text for t in card if .846 < t.x < .944 and abs(t.y-y) < .054
+                  and t.score >= .82]
+        claimed = "已获取" in reward or "已获得" in reward
+        first = any(t in ("首次报酬", "首次奖励", "首通奖励") for t in reward)
+        if first == claimed or claimed != (progress == 3):
+            raise Uncertain("首次报酬与任务进行度不一致")
+        if any(r["name"] == title for r in rows):
+            raise Uncertain("无法区分同名关卡")
+        rows.append({"name": title, "progress": progress, "y": round(y, 4)})
+    return sorted(rows, key=lambda row: row["y"])
+
+
+def _classify(img, words):
+    nav = _one([t for t in words if t.text in ("关闭", "返回") and .046 < t.x < .121
+                and .023 < t.y < .087], "缺少地图导航")
+    if not any(t.text == "菜单" and t.x > .87 and .86 < t.y < .96 and t.score >= .86 for t in words):
+        raise Uncertain("未确认地图菜单")
+    heading = sorted([t for t in words if t.x > .60 and t.y < .064 and t.score >= .85],
+                     key=lambda t: t.x)
+    chapter = "".join(t.text for t in heading)
+    sub = "".join(t.text for t in words if t.x > .61 and .064 <= t.y < .12 and t.score >= .76)
+    if len(chapter) < 2 or not CHAPTER.search(chapter + sub) or NON_FREE.search(chapter + sub):
+        raise Uncertain("未确认常驻章节标题")
+    if nav == "返回":
+        if any(t.text == "任务进行度" and t.x > .68 for t in words):
+            raise Uncertain("地图与列表标记冲突")
+        return dict(kind="map", chapter=chapter, view=_view_id(img[165:810, 320:1750]),
+                    nodes=_nodes(img, words))
+    place = _one([t for t in words if abs(t.x-.275) < .037 and abs(t.y-.675) < .024],
+                 "无法确认地点名称")
+    top, bottom = _scroll(img)
+    return dict(kind="detail", chapter=chapter, place=place, top=top, bottom=bottom,
+                view=_view_id(img[150:875, 945:1840], detail=True),
+                rows=_rows(img, words, bottom=bottom))
+
+
+def inspect(ocr, settings, store, frame):
+    if abs(frame.shape[1] / frame.shape[0] - 16 / 9) > .015:
+        return dict(kind="unknown", reason="地图识别需要未裁剪的 16:9 游戏画面")
+    img = cv2.resize(frame, (WIDTH, HEIGHT), interpolation=cv2.INTER_AREA)
+
+    def element(screen, key):
+        return _find_element_by_name(ocr, settings, store, img, screen, key)
+
+    if element("InterludeCompletion", "reward_title").get("found"):
+        button = element("InterludeCompletion", "reward_continue")
+        if button.get("found") and .44 < button["x"] < .56 and .85 < button["y"] < .98:
+            return dict(kind="reward", y=button["y"])
+        return dict(kind="unknown", reason="奖励页尚未出现继续提示")
+    if ((img[22:92, 60:232].min(axis=2) > 175).mean() < .40 or
+            (img[962:1005, 1695:1850].min(axis=2) > 170).mean() < .32):
+        return dict(kind="unknown", reason="导航或菜单不可见")
+    if element("InterludeMap", "return_to_list").get("found"):
+        return dict(kind="unknown", reason="当前为幕间物语地图")
+    data = _ocr_region(ocr, img, FULL)
+    if data.get("error"):
+        return dict(kind="unknown", reason=data["error"])
+    try:
+        return _classify(img, [Word.read(f) for f in data["fragments"]])
+    except Uncertain as error:
+        return dict(kind="unknown", reason=str(error))

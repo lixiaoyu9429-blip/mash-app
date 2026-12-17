@@ -41,6 +41,7 @@ import {
   validateGrandServants as grandServantsAreValid,
 } from "../advanced/grandClassModel";
 import { isBattleRunActive, type BattleRunStatus } from "../../types/battleRunStatus";
+import type { Server } from "../../types/server";
 import type { RunSettingsSaveError } from "./usePendingRunSettings";
 
 const AP_RECOVERY_OPTIONS: {
@@ -90,6 +91,7 @@ type BattleStartRequest = {
 };
 
 interface BattlePageProps {
+  server?: Server | null;
   projects: Project[];
   projectCatalog: ProjectCatalog;
   grandClassDefinitions: GrandClassDefinition[];
@@ -125,6 +127,7 @@ interface BattlePageProps {
 }
 
 export function BattlePage({
+  server,
   projects,
   projectCatalog,
   grandClassDefinitions,
@@ -153,6 +156,8 @@ export function BattlePage({
   battleRunStatus = null,
 }: BattlePageProps) {
   const running = isBattleRunActive(battleRunStatus);
+  const [firstClear, setFirstClear] = useState(false);
+  const freeQuest = server === "CN" && firstClear;
   const [pendingStart, setPendingStart] = useState<BattleStartRequest | null>(null);
   const [stopAfterCurrentRun, setStopAfterCurrentRun] = useState<number | null>(null);
   const activeRunStartedAt = battleRunStatus?.startedAtMs;
@@ -179,17 +184,25 @@ export function BattlePage({
     return true;
   };
 
-  const startAutomation = (request: BattleStartRequest) => {
-    const { repeatMode, repeatCount } = request.overrides;
-    onAutomationStart?.(repeatMode === "count" ? repeatCount : null);
-    invoke("start_automation", request).catch((err) => {
+  const launch = (command: string, request: BattleStartRequest | { projectId: string }, maxRuns: number | null) => {
+    onAutomationStart?.(maxRuns);
+    invoke(command, request).catch((err) => {
       onLogEntry?.(`启动失败: ${String(err)}`);
       onAutomationStartFailed?.();
     });
   };
 
+  const startAutomation = (request: BattleStartRequest) => {
+    const { repeatMode, repeatCount } = request.overrides;
+    launch("start_automation", request, repeatMode === "count" ? repeatCount : null);
+  };
+
   const handleStart = () => {
     if (!selectedProject || !validateGrandServants()) return;
+    if (freeQuest) {
+      launch("start_free_quest_automation", { projectId: selectedProject.id }, null);
+      return;
+    }
     // A project refresh or save response while the dialog is open must not
     // change the run the user is confirming.
     const request = {
@@ -249,7 +262,7 @@ export function BattlePage({
 
   const displayedRepeatCount = repeatCount ?? 1;
   const runProgressText =
-    running && repeatMode === "count"
+    running && !freeQuest && repeatMode === "count"
       ? `${battleRunStatus?.completedRuns ?? 0}/${battleRunStatus?.maxRuns ?? displayedRepeatCount}`
       : null;
 
@@ -288,6 +301,28 @@ export function BattlePage({
       </Box>
 
       <Flex direction="column" className="battle-body battle-body-scroll">
+        {server === "CN" && (
+          <Box className="battle-panel">
+            <SectionHeading rail stacked english="QUEST">关卡来源</SectionHeading>
+            <OptionCardRadioGroup
+              indicator="diamond"
+              value={freeQuest ? "free" : "current"}
+              disabled={running || !selectedProject}
+              onValueChange={(value) => setFirstClear(value === "free")}
+              options={[
+                { value: "current", title: "当前关卡", description: "按下方设置执行战斗" },
+                { value: "free", title: "自由本首通（实验）", description: "仅扫描已打开的国服章节地图" },
+              ]}
+            />
+          </Box>
+        )}
+        {freeQuest ? (
+          <Box className="battle-panel">
+            <SectionHeading rail stacked english="FIRST CLEAR">开始前</SectionHeading>
+            <Text as="p" size="2">请打开章节大地图并关闭地点列表。将使用当前项目的助战、编队和战斗设置，逐段完成未首通的自由本。</Text>
+            <Text as="p" size="2" color="gray">不会自动补充 AP。识别不确定时停止，请查看运行日志。</Text>
+          </Box>
+        ) : <>
         <Box className="battle-panel">
           <SectionHeading rail stacked english="REPEAT">重复任务</SectionHeading>
           <OptionCardRadioGroup
@@ -467,6 +502,7 @@ export function BattlePage({
             })}
           </CheckboxCards.Root>
         </Box>
+        </>}
       </Flex>
 
       <Flex justify="end" align="center" className="battle-footer" gap="3">

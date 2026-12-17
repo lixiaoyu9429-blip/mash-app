@@ -228,6 +228,19 @@ pub(crate) fn start_automation(
 }
 
 #[tauri::command]
+pub(crate) fn start_free_quest_automation(
+    app: crate::ProfileApp,
+    project_id: String,
+) -> Result<(), String> {
+    start_desktop_battle(
+        &app,
+        project_id,
+        RunSettingsPatch::default(),
+        DesktopWorkflow::FreeQuest,
+    )
+}
+
+#[tauri::command]
 pub(crate) fn start_rank_up_quest_automation(
     app: crate::ProfileApp,
     project_id: String,
@@ -265,6 +278,7 @@ pub(crate) fn start_interlude_automation(
 
 pub(crate) enum DesktopWorkflow {
     Battle,
+    FreeQuest,
     RankUpQuest(RankUpQuestWorkflowConfig),
     Interlude(InterludeWorkflowConfig),
 }
@@ -335,6 +349,10 @@ fn prepare_battle_start(
     }
     match workflow {
         DesktopWorkflow::Battle => {}
+        DesktopWorkflow::FreeQuest => {
+            config.free_quest = true;
+            config.ap_recovery_items.clear();
+        }
         DesktopWorkflow::RankUpQuest(rank) => config.rank_up_quest = Some(rank),
         DesktopWorkflow::Interlude(interlude) => config.interlude = Some(interlude),
     }
@@ -396,6 +414,9 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
         .clone();
     let advanced_mode = project.advanced_mode;
     let server = *app.state::<Mutex<Server>>().lock().unwrap();
+    if config.free_quest && server != Server::Cn {
+        return Err("自由本首通仅支持国服".into());
+    }
     let debug_settings = *app.state::<Mutex<DebugSettings>>().lock().unwrap();
     config.auto_capture_battle_before_attack = debug_settings.auto_capture_battle_before_attack;
     config.auto_capture_battle_result_loot = debug_settings.auto_capture_battle_result_loot;
@@ -424,11 +445,15 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
             .find(|code| code.id == id)
             .map(|code| code.name)
     });
-    let task_name = battle_notification::task_name(
-        &project.name,
-        config.rank_up_quest.as_ref(),
-        config.interlude,
-    );
+    let task_name = if config.free_quest {
+        format!("自由本首通 · {}", project.name)
+    } else {
+        battle_notification::task_name(
+            &project.name,
+            config.rank_up_quest.as_ref(),
+            config.interlude,
+        )
+    };
     let run_id = uuid::Uuid::new_v4();
     let run = Arc::new(BattleRunHandle::new(
         run_id,

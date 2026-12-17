@@ -1,0 +1,93 @@
+//! CN chapter navigation and the ordinary battle's non-repeat exit.
+//! Never let an unrecognized map fall through to the generic popup tap.
+use super::*;
+use plan::{Plan, Step};
+
+mod plan;
+mod scan;
+#[cfg(test)]
+mod tests;
+
+pub(super) struct Chapter(Plan);
+
+impl Chapter {
+    pub(super) fn new(ordinary: bool) -> Self {
+        Self(Plan::new(ordinary))
+    }
+}
+
+impl Runner {
+    pub(super) fn handle_chapter_screen(&mut self, screen: Screen) -> AutomationResult<bool> {
+        let Some(mut chapter) = self.chapter.take() else {
+            return Ok(false);
+        };
+        let decision = chapter.0.route(screen);
+        let decision = match decision {
+            Ok(Step::Inspect) => {
+                let frame = self.sidecar().inspect_free_quest()?;
+                chapter.0.observe(frame)
+            }
+            other => other,
+        };
+        self.chapter = Some(chapter);
+        let step = decision.map_err(|reason| format!("国服地图识别停止，{reason}"))?;
+        if self.is_cancelled() {
+            return Ok(true);
+        }
+        let tag = if self.config.free_quest {
+            "FreeQuest"
+        } else {
+            "BattleResult"
+        };
+        match step {
+            Step::Delegate => return Ok(false),
+            Step::Inspect => unreachable!(),
+            Step::Wait => return Ok(true),
+            Step::Finish => {
+                self.emit(tag, "本轮地图扫描已结束，未再发现可确认的首通目标");
+                self.run
+                    .finish_after_settlement(self.should_stop_after_current());
+            }
+            Step::NoAp => {
+                self.emit(tag, "行动力不足，未使用恢复道具");
+                self.run.finish_with_reason(BattleStopReason::ApUnavailable);
+            }
+            Step::Settled(message) => {
+                self.emit(tag, &message);
+                self.record_quest_battle_completion();
+                self.settlement = Settlement::default();
+                if !self.config.free_quest || self.should_stop_after_current() {
+                    self.run
+                        .finish_after_settlement(self.should_stop_after_current());
+                }
+            }
+            Step::Reward(y) => {
+                self.emit(tag, "已确认获得奖励及继续提示");
+                self.tap_at(tag, Point::new(0.5, y));
+            }
+            Step::EndRepeat => {
+                self.emit(tag, "结束连续出击，返回原地图检查进度");
+                self.tap_at(tag, BATTLE_RESULT_CONTINUE_STOP);
+            }
+            _ if self.should_stop_after_current() => self.run.finish_after_settlement(true),
+            Step::Open(name, x, y) => {
+                self.emit(tag, &format!("检查地点「{name}」"));
+                self.tap_at(tag, Point::new(x, y));
+            }
+            Step::Enter(name, y) => {
+                self.emit(tag, &format!("进入未首通自由本「{name}」"));
+                self.tap_at(tag, Point::new(0.715, y));
+            }
+            Step::Close => {
+                self.emit(tag, "地点检查完毕，关闭列表并核对地图");
+                self.tap_at(tag, Point::new(0.082, 0.057));
+            }
+            Step::Scroll(drag) => {
+                self.emit_debug(tag, &format!("继续扫描 {drag:?}"));
+                let (x, y, tx, ty) = drag.gesture();
+                self.swipe_with_settle_at(tag, Point::new(x, y), Point::new(tx, ty), 520, 300);
+            }
+        }
+        Ok(true)
+    }
+}

@@ -298,6 +298,7 @@ pub fn run() {
             commands::settings::should_check_updates_today,
             commands::settings::mark_update_checked_today,
             commands::automation::start_automation,
+            commands::automation::start_free_quest_automation,
             commands::rank_up_quest::capture_rank_up_quest_page,
             commands::automation::start_rank_up_quest_automation,
             commands::interlude::capture_interlude_page,

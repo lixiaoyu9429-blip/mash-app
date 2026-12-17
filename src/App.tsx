@@ -599,6 +599,7 @@ function App({
             />
           ) : view === "battle" ? (
             <BattlePage
+              server={server}
               {...sharedProjectProps}
               projects={runProjects}
               servants={servants}

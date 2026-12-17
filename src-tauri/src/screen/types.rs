@@ -1,3 +1,6 @@
+mod free_quest;
+pub(crate) use free_quest::*;
+
 use std::str::FromStr;
 
 // ---------------------------------------------------------------------------

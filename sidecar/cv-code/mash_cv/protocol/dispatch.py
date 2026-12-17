@@ -26,6 +26,7 @@ HANDLERS = {
     "find_element": detection.find_element,
     "find_element_by_name": detection.find_element_by_name,
     "find_rank_up_quest_rows": quests.find_rank_up_quest_rows,
+    "inspect_free_quest": quests.inspect_free_quest,
     "find_interlude_rows": quests.find_interlude_rows,
     "read_region_luma": detection.read_region_luma,
     "probe_order_change_selection": battle.probe_order_change_selection,

@@ -20,6 +20,7 @@ NO_FRAME = {
     "find_element": {"found": False},
     "find_element_by_name": {"found": False},
     "find_rank_up_quest_rows": {"rows": []},
+    "inspect_free_quest": {},
     "find_interlude_rows": {},
     "read_region_luma": {"ok": False, "meanLuma": 0.0},
     "probe_order_change_selection": {"selected": False, "sampleLumas": []},
@@ -157,3 +158,19 @@ def test_exit_releases_stream_and_worker_without_reply(cv_session, monkeypatch, 
     cv.main()
     assert sorted(closed) == ["stream", "worker"]
     assert capsys.readouterr().out == ""
+
+
+def test_free_quest_is_cn_only_and_uses_the_reward_pair():
+    from ..paths import SCREENSHOTS, SERVERS
+
+    probe = dict(cmd="inspect_free_quest", imagePath=str(SCREENSHOTS / "quests/interlude/cn_quest_reward.jpg"))
+    replies = exchange(
+        dict(id=1, **probe),
+        dict(id=2, cmd="set_server", server="CN"),
+        dict(id=3, cmd="load_config", path=str(SERVERS / "cn/cv.json")),
+        dict(id=4, cmd="load_templates", dir=str(SERVERS / "cn/templates")),
+        dict(id=5, **probe),
+    )
+    assert "CN" in replies[0]["error"]
+    assert replies[4]["id"] == 5 and replies[4]["kind"] == "reward"
+    assert .85 < replies[4]["y"] < .98

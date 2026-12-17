@@ -299,11 +299,11 @@ impl Runner {
             // "screen unchanged" so we keep tapping rather than bailing.
             // A persistent CV error will surface on the main loop's
             // next iteration via the same call path.
-            let detected = self
-                .sidecar()
-                .detect(None)
-                .recoverable()?
-                .unwrap_or(from_screen);
+            let detected = match self.sidecar().detect(None).recoverable()? {
+                Ok(screen) => screen,
+                Err(error) if self.config.free_quest => return Err(error),
+                Err(_) => from_screen,
+            };
             if detected != from_screen {
                 return Ok(true);
             }
@@ -341,12 +341,17 @@ impl Runner {
             }
             taps += 1;
             thread::sleep(interval);
-            let detected = self
-                .sidecar()
-                .detect_label_full(None)
-                .recoverable()?
-                .map(|(label, _)| label)
-                .unwrap_or_else(|_| from_label.to_string());
+            let detected = match self.sidecar().detect_label_full(None).recoverable()? {
+                Ok((label, _)) => label,
+                Err(error)
+                    if self.config.free_quest
+                        || (self.chapter.is_some()
+                            && from_label.starts_with("BattleResultLoot")) =>
+                {
+                    return Err(error)
+                }
+                Err(_) => from_label.to_string(),
+            };
             if detected != from_label {
                 return Ok(true);
             }

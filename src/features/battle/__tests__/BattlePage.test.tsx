@@ -101,6 +101,7 @@ function renderBattlePage(
   battleRunStatus: BattleRunStatus | null = null,
   appearance: "light" | "dark" = "light",
   otherTeams: Project[] = [],
+  server: "CN" | "JP" | "TW" = "JP",
 ) {
   const callbacks = {
     onCreateProject: vi.fn(),
@@ -142,6 +143,7 @@ function renderBattlePage(
 
     return (
       <BattlePage
+        server={server}
         projects={runProjects}
         projectCatalog={{
           schemaVersion: 1,
@@ -193,6 +195,25 @@ function renderBattlePage(
 }
 
 describe("BattlePage", () => {
+  it.each(["light", "dark"] as const)("launches CN first clear without changing the project (%s)", async (appearance) => {
+    const user = userEvent.setup();
+    const { onAutomationStart } = renderBattlePage({
+      ...PROJECT, repeatMode: "count", repeatCount: 99, apRecoveryItems: ["rainbow"],
+    }, undefined, null, appearance, [], "CN");
+    expect(screen.getByRole("radio", { name: "当前关卡" })).toBeChecked();
+    await user.click(screen.getByRole("radio", { name: /自由本首通/ }));
+    expect(screen.queryByRole("spinbutton", { name: "重复次数" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "开始任务" }));
+    expect(invoke).toHaveBeenLastCalledWith("start_free_quest_automation", { projectId: PROJECT.id });
+    expect(onAutomationStart).toHaveBeenCalledWith(null);
+    expect(screen.getByRole("radio", { name: "当前关卡" })).toBeDisabled();
+  });
+
+  it.each(["JP", "TW"] as const)("does not offer first clear on %s", (server) => {
+    renderBattlePage(PROJECT, undefined, null, "light", [], server);
+    expect(screen.queryByText(/自由本首通/)).not.toBeInTheDocument();
+  });
+
   it("keeps the gold limit when count is changed before either save returns", async () => {
     const user = userEvent.setup();
     const saveNext = holdSaves();

@@ -1,0 +1,128 @@
+"""Replay Softspok's public PR #143 samples. No personal game data required."""
+import time
+from dataclasses import replace
+from types import SimpleNamespace
+
+import cv2
+import pytest
+from mash_cv.commands.quests import inspect_free_quest
+from mash_cv.quests import free_quest as fq
+
+from ..paths import SCREENSHOTS, SERVERS
+
+DATA = SCREENSHOTS / "quests/free_quest"
+
+
+def image(name):
+    img = cv2.imread(str(DATA / name))
+    assert img is not None
+    return cv2.resize(img, (1920, 1080), interpolation=cv2.INTER_AREA)
+
+
+def word(text, x, y, left=None, confidence=1):
+    return fq.Word(text, x, y, confidence, x if left is None else left)
+
+
+def sample_words():
+    return [
+        word("关闭", .085, .056), word("菜单", .927, .906),
+        word("虚数罗针内界平面之月", .815, .036), word("ordealcalli", .918, .093),
+        word("外围部", .276, .675), word("建设中", .631, .207, .606),
+        word("free", .546, .244), word("quest", .549, .298),
+        word("首次报酬", .893, .241), word("任务进行度", .753, .270),
+        word("首次通关前消耗ap为0!举办期间2日", .791, .358),
+    ]
+
+
+@pytest.fixture
+def cn(cv_session):
+    cv_session.ocr_service.set_server("CN")
+    cv_session.store.load_templates(str(SERVERS / "cn/templates"))
+    cv_session.settings.load_config(str(SERVERS / "cn/cv.json"))
+    return cv_session
+
+
+def test_named_badges_keep_identity_when_map_moves_and_ignore_hud():
+    labels = ["外围部", "生产部农地", "维持部本部", "生产部本部", "维持部商业街", "警防部广场", "警防部本部"]
+    coords = [(.230, .412), (.351, .577), (.673, .589), (.205, .681), (.880, .751),
+              (.376, .843), (.521, .956)]
+    for filename, dx, dy in [("cn_bright_map.jpg", 0, 0), ("cn_shifted_map.jpg", .048, -.120)]:
+        words = [word(name, x+dx, y+dy) for name, (x, y) in zip(labels, coords)]
+        frame = image(filename)
+        assert [n["name"] for n in fq._nodes(frame, words)] == labels
+        with pytest.raises(fq.Uncertain):
+            fq._nodes(frame, words[:-1])
+
+
+def test_progress_requires_consistent_arrows_infinity_and_reward():
+    original = image("cn_location_detail.jpg")
+    words = sample_words()
+    page = fq._classify(original, words)
+    assert page["place"] == "外围部" and page["top"] and page["bottom"]
+    assert page["rows"] == [{"name": "建设中", "progress": 1, "y": .270}]
+    cleared = image("cn_cleared.png")
+    completed = [replace(w, text="已获取", y=.281) if w.text == "首次报酬"
+                 else replace(w, y=w.y-.009) if w.x > .48 and .15 < w.y < .4 else w for w in words]
+    assert fq._classify(cleared, completed)["rows"][0]["progress"] == 3
+    with pytest.raises(fq.Uncertain):
+        fq._classify(original, [replace(w, text="已获取") if w.text == "首次报酬" else w for w in words])
+    original[285:380, 1443:1536] = 0
+    with pytest.raises(fq.Uncertain):
+        fq._classify(original, words)
+
+
+@pytest.mark.parametrize("bad", ["主线关卡", "限时", "期间限定", "幕间物语", "强化任务",
+                                "灵衣", "eventquest", "剩余3日", "举办期间2日"])
+def test_never_enters_excluded_categories_even_with_a_free_marker(bad):
+    assert fq._rows(image("cn_location_detail.jpg"), sample_words()+[word(bad, .8, .24)]) == []
+
+
+def test_no_cross_row_evidence_or_low_confidence_titles():
+    frame = image("cn_location_detail.jpg")
+    for key in ("首次报酬", "quest", "建设中"):
+        with pytest.raises(fq.Uncertain):
+            fq._rows(frame, [replace(w, y=.52) if w.text == key else w for w in sample_words()])
+    with pytest.raises(fq.Uncertain):
+        fq._rows(frame, [replace(w, score=.3) if w.text == "建设中" else w for w in sample_words()])
+    chinese = [replace(w, text={"free": "自由", "quest": "关卡"}.get(w.text, w.text)) for w in sample_words()]
+    assert fq._rows(frame, chinese)[0]["progress"] == 1
+
+
+def test_reward_requires_both_title_and_prompt(cn):
+    frame = image("../interlude/cn_quest_reward.jpg")
+    assert fq.inspect(cn.ocr_service, cn.settings, cn.store, frame)["kind"] == "reward"
+    frame[:360] = 0
+    assert fq.inspect(cn.ocr_service, cn.settings, cn.store, frame)["kind"] == "unknown"
+
+
+@pytest.mark.parametrize("name", ["cn_map.jpg", "cn_cleared_map.jpg", "cn_orleans_map.jpg"])
+def test_reject_interlude_shortcut_maps(cn, name):
+    assert inspect_free_quest(cn, {"imagePath": str(DATA.parent / "interlude" / name)})["kind"] == "unknown"
+
+
+def test_live_frame_identity_is_captured_with_pixels(cn):
+    frame = image("../interlude/cn_quest_reward.jpg")
+    cn.frames.stream = SimpleNamespace(
+        get_latest_snapshot=lambda: (frame, {"frameId": 37, "streamId": "cn", "decodedAtMs": int(time.time() * 1000)}),
+        is_decoder_alive=lambda: True, stop=lambda: None,
+    )
+    reply = inspect_free_quest(cn, {})
+    assert reply["kind"] == "reward" and reply["frameId"] == 37
+
+
+@pytest.mark.parametrize("change", ["camera", "stale", "restart"])
+def test_live_ocr_is_discarded_if_the_stream_changed(cn, change):
+    img = image("../interlude/cn_quest_reward.jpg")
+    latest = image("cn_shifted_map.jpg") if change == "camera" else img
+    start = {"frameId": 37, "streamId": "cn", "decodedAtMs": int(time.time() * 1000)}
+    end = dict(start, frameId=38)
+    if change == "restart":
+        end["streamId"] = "other"
+    if change == "stale":
+        end["decodedAtMs"] -= 5000
+    snapshots = iter([(img, start), (latest, end)])
+    cn.frames.stream = SimpleNamespace(
+        get_latest_snapshot=lambda: next(snapshots),
+        is_decoder_alive=lambda: True, stop=lambda: None,
+    )
+    assert inspect_free_quest(cn, {})["kind"] == "unknown"

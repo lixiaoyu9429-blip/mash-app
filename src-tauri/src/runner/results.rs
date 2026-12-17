@@ -247,6 +247,7 @@ impl Runner {
     pub(crate) fn handle_battle_result_bond(&mut self) -> AutomationResult<()> {
         let detected_label = match self.sidecar().detect_label_full(None).recoverable()? {
             Ok((label, _score)) => label,
+            Err(err) if self.config.free_quest => return Err(err),
             Err(err) => {
                 self.emit_warn(
                     "BattleResultBond",
@@ -345,25 +346,42 @@ impl Runner {
             }
         }
 
-        self.tap_until_screen_label_changes(
+        if self.config.free_quest
+            && !matches!(
+                detected_label.as_str(),
+                "BattleResultBond" | BATTLE_RESULT_BOND_LEVEL_UP_LABEL
+            )
+        {
+            return Ok(());
+        }
+        let changed = self.tap_until_screen_label_changes(
             "BattleResultBond",
             &detected_label,
             BATTLE_RESULT_BOND_NEXT,
             BATTLE_RESULT_TAP_INTERVAL,
             BATTLE_RESULT_TAP_TIMEOUT,
         )?;
+        self.check_quest_result_exit(changed)?;
+        Ok(())
+    }
+
+    fn check_quest_result_exit(&self, changed: bool) -> AutomationResult<()> {
+        if self.config.free_quest && !changed && !self.is_cancelled() {
+            return Err("自由本结算页面切换失败，停止点击".to_string().into());
+        }
         Ok(())
     }
 
     pub(crate) fn handle_battle_result_exp(&mut self) -> AutomationResult<()> {
         self.emit("BattleResultExp", "经验结算，前往下一画面");
-        self.tap_until_screen_changes(
+        let changed = self.tap_until_screen_changes(
             "BattleResultExp",
             Screen::BattleResultExp,
             BATTLE_RESULT_EXP_NEXT,
             BATTLE_RESULT_TAP_INTERVAL,
             BATTLE_RESULT_TAP_TIMEOUT,
         )?;
+        self.check_quest_result_exit(changed)?;
         Ok(())
     }
 
@@ -429,19 +447,29 @@ impl Runner {
         // Screen as BattleResultLoot. Keep the raw label here so an event
         // rewards page counts as a real transition, while a missed tap on
         // the current page gets retried instead of leaving the runner idle.
-        let detected_label = self
-            .sidecar()
-            .detect_label_full(None)
-            .recoverable()?
-            .map(|(label, _score)| label)
-            .unwrap_or_else(|_| Screen::BattleResultLoot.to_string());
-        self.tap_until_screen_label_changes(
+        let detected_label = match self.sidecar().detect_label_full(None).recoverable()? {
+            Ok((label, _)) => label,
+            Err(err) if self.chapter.is_some() => return Err(err),
+            Err(_) => Screen::BattleResultLoot.to_string(),
+        };
+        // The frame can change while recording drops. Never use Unknown
+        // itself as the label to keep tapping through on a CN map return.
+        if self.chapter.is_some()
+            && !matches!(
+                detected_label.as_str(),
+                "BattleResultLoot" | "BattleResultLootEvent"
+            )
+        {
+            return Ok(());
+        }
+        let changed = self.tap_until_screen_label_changes(
             "BattleResultLoot",
             &detected_label,
             BATTLE_RESULT_LOOT_NEXT,
             BATTLE_RESULT_TAP_INTERVAL,
             BATTLE_RESULT_TAP_TIMEOUT,
         )?;
+        self.check_quest_result_exit(changed)?;
         Ok(())
     }
 
