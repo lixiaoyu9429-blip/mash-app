@@ -72,9 +72,35 @@ def test_progress_requires_consistent_arrows_infinity_and_reward():
 
 
 @pytest.mark.parametrize("bad", ["主线关卡", "限时", "期间限定", "幕间物语", "强化任务",
-                                "灵衣", "eventquest", "剩余3日", "举办期间2日"])
+                                "灵衣", "eventquest", "剩余3日", "举办期间2日",
+                                "首次通关前消耗ap为0!限时开放", "尚未开放", "未解锁"])
 def test_never_enters_excluded_categories_even_with_a_free_marker(bad):
     assert fq._rows(image("cn_location_detail.jpg"), sample_words()+[word(bad, .8, .24)]) == []
+
+
+@pytest.mark.parametrize("parts", [("main", "quest"), ("event", "quest"), ("rank", "up")])
+def test_excluded_badge_split_by_other_columns_does_not_block_a_free_row(parts):
+    extra = [word(parts[0], .54, .495), word("任务进行度", .75, .522),
+             word(parts[1], .54, .55)]
+    rows = fq._rows(image("cn_location_detail.jpg"), sample_words() + extra)
+    assert [row["name"] for row in rows] == ["建设中"]
+
+
+@pytest.mark.parametrize(("left", "right", "expected"), [
+    (False, False, 0), (True, False, 1), (True, True, 2), (False, True, None),
+])
+def test_before_clear_arrows_must_light_in_order(left, right, expected):
+    # Assemble the four possible states from the two measured arrow crops.
+    img = image("cn_location_detail.jpg")
+    strip = img[300:370, 1358:1440]
+    blue, grey = strip[:, :41].copy(), strip[:, 41:].copy()
+    strip[:, :41] = blue if left else grey
+    strip[:, 41:] = blue if right else grey
+    if expected is None:
+        with pytest.raises(fq.Uncertain):
+            fq._progress(img, .2704)
+    else:
+        assert fq._progress(img, .2704) == expected
 
 
 def test_no_cross_row_evidence_or_low_confidence_titles():

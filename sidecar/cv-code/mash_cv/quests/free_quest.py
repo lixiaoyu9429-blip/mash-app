@@ -16,8 +16,11 @@ from mash_cv.detection.elements import _find_element_by_name
 # All pixel measurements below refer to a normalized 1920 x 1080 game frame.
 WIDTH, HEIGHT = 1920, 1080
 FULL = {"x": 0, "y": 0, "w": 1, "h": 1}
-NON_FREE = re.compile(r"主线|主线关卡|幕间|强化|灵衣|活动关卡|限时|期间限定|开放时间|剩余时间|"
-                      r"mainquest|interlude|rankup|eventquest|limited|限期|时间限定|剩余\d+[天日小时分]|\d+[天日小时分]后结束")
+NON_FREE = re.compile(
+    r"主线|幕间|强化|灵衣|活动关卡|限时|期间限定|开放时间|剩余时间|活动限定|开放期间|"
+    r"mainquest|interlude|rankup|eventquest|limited|限期|时间限定|剩余\d+[天日小时分]|"
+    r"\d+[天日小时分]后结束|尚未开放|未解锁|开放条件|解锁条件"
+)
 CHAPTER = re.compile(r"特异点|异闻带|序章|终章|奏章|断章|亚种|ordealcall|lostbelt|"
                      r"singularity|epicofremnant|亜種|pseudosingularity|a\.d\.|b\.c\.")
 
@@ -159,9 +162,13 @@ def _rows(img, words, *, bottom=True):
                         and t.score >= .82], key=lambda t: t.y)
         label = "".join(t.text for t in badge)
         free = label in ("freequest", "自由关卡")
-        # AP discounts also show a campaign duration on permanent free quests.
-        note = "".join(t.text for t in card if not t.text.startswith("首次通关前消耗ap"))
-        if NON_FREE.search(note) or "举办期间" in note:
+        # OCR may interleave other columns between "Main" and "Quest".
+        # Only ignore the duration of an explicitly identified AP discount.
+        note = "".join(t.text for t in card)
+        timed = "举办期间" in "".join(
+            t.text for t in card if not t.text.startswith("首次通关前消耗ap")
+        )
+        if NON_FREE.search(label) or NON_FREE.search(note) or timed:
             continue
         if y >= .747 and not bottom:
             continue  # the next overlapping scroll will expose the full card
