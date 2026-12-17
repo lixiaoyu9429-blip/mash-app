@@ -70,6 +70,13 @@ def unchanged(before, after):
     return (delta > 45).mean() < .025
 
 
+def _weekly_hud(word):
+    # The weekly mission widget overlaps some labels on the chapter map.
+    # Do not filter these strings outside the widget or on a quest card.
+    return (.36 < word.x < .47 and .765 < word.y < .91
+            and re.fullmatch(r"周常任务|完成\d+/\d+|剩余\d+[天日小时分]", word.text))
+
+
 def _nodes(img, words):
     hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
     mask = cv2.inRange(hsv, (0, 110, 145), (23, 255, 255))
@@ -93,6 +100,7 @@ def _nodes(img, words):
         # A permanent label is more stable under camera motion than the icon.
         labels = [t for t in words if abs(t.x - (bx - .034)) < .042
                   and .112 < t.y - by < .242 and t.text not in ("上一次", "上次执行")
+                  and not _weekly_hud(t)
                   and re.search(r"[\u4e00-\u9fffA-Za-z]", t.text)]
         if any(NON_FREE.search(t.text) for t in labels):
             continue

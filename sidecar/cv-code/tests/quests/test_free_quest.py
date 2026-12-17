@@ -4,6 +4,7 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 import cv2
+import numpy as np
 import pytest
 from mash_cv.commands.quests import inspect_free_quest
 from mash_cv.quests import free_quest as fq
@@ -52,6 +53,20 @@ def test_named_badges_keep_identity_when_map_moves_and_ignore_hud():
         assert [n["name"] for n in fq._nodes(frame, words)] == labels
         with pytest.raises(fq.Uncertain):
             fq._nodes(frame, words[:-1])
+
+
+def test_badge_above_weekly_widget_keeps_only_unambiguous_place():
+    frame = np.zeros((1080, 1920, 3), np.uint8)
+    cv2.circle(frame, (843, 643), 30, (0, 95, 245), -1)
+    cv2.putText(frame, "1", (830, 660), cv2.FONT_HERSHEY_SIMPLEX, 1.4, (255, 255, 255), 4)
+    labels = [word("地点甲", .407, .736), word("周常任务", .423, .796),
+              word("完成5/7", .417, .815), word("剩余3日", .41, .828)]
+    assert [n["name"] for n in fq._nodes(frame, labels)] == ["地点甲"]
+    with pytest.raises(fq.Uncertain):
+        fq._nodes(frame, labels + [word("地点乙", .420, .795)])
+    with pytest.raises(fq.Uncertain):
+        fq._nodes(frame, labels[1:])
+    assert not fq._weekly_hud(word("剩余3日", .8, .815))
 
 
 def test_progress_requires_consistent_arrows_infinity_and_reward():

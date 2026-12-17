@@ -46,7 +46,7 @@ jobs:
           app='src-tauri/target/release/bundle/macos/Mash First Clear.app'
           test "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" = 'com.xiaotongx.mash.firstclear'
           exe="$(plutil -extract CFBundleExecutable raw "$app/Contents/Info.plist")"
-          lipo -verify_arch arm64 "$app/Contents/MacOS/$exe"
+          lipo "$app/Contents/MacOS/$exe" -verify_arch arm64
           test -x "$app/Contents/Resources/resources/adb/adb"
           test -s "$app/Contents/Resources/resources/scrcpy/scrcpy-server.jar"
           cmp sidecar/cv-code/mash_cv/quests/free_quest.py "$app/Contents/Resources/resources/mash-cv-code/mash_cv/quests/free_quest.py"
