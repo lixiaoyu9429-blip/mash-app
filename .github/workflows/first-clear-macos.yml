@@ -1,0 +1,64 @@
+name: First Clear macOS test
+on:
+  push:
+    branches: [feat/cn-free-quest-first-clear]
+    paths:
+      - .github/workflows/first-clear-macos.yml
+      - src/**
+      - src-tauri/**
+      - sidecar/cv-code/mash_cv/**
+permissions:
+  contents: read
+concurrency:
+  group: first-clear-test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    if: github.repository == 'lixiaoyu9429-blip/mash-app'
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          workspaces: src-tauri -> target
+          shared-key: native-tests-${{ runner.os }}-${{ runner.arch }}
+      - name: Prepare locked dependencies
+        run: |
+          test "$(uname -m)" = arm64
+          corepack enable
+          corepack prepare pnpm@10.32.0 --activate
+          pnpm install --frozen-lockfile
+      - name: Test native first-clear and existing battle paths
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --lib
+      - name: Test frontend and build isolated app without publishing
+        run: pnpm tauri build --bundles app --config src-tauri/tauri.first-clear.conf.json
+      - name: Check identifier, architecture, signature and resources
+        run: |
+          set -euo pipefail
+          app='src-tauri/target/release/bundle/macos/Mash First Clear.app'
+          test "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" = 'com.xiaotongx.mash.firstclear'
+          exe="$(plutil -extract CFBundleExecutable raw "$app/Contents/Info.plist")"
+          lipo -verify_arch arm64 "$app/Contents/MacOS/$exe"
+          test -x "$app/Contents/Resources/resources/adb/adb"
+          test -s "$app/Contents/Resources/resources/scrcpy/scrcpy-server.jar"
+          cmp sidecar/cv-code/mash_cv/quests/free_quest.py "$app/Contents/Resources/resources/mash-cv-code/mash_cv/quests/free_quest.py"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          ditto -c -k --keepParent "$app" Mash-First-Clear-arm64.zip
+          shasum -a 256 Mash-First-Clear-arm64.zip | tee SHA256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Mash-First-Clear-arm64-${{ github.sha }}
+          path: |
+            Mash-First-Clear-arm64.zip
+            SHA256.txt
+          retention-days: 14
+          compression-level: 0
+          if-no-files-found: error
