@@ -16,7 +16,7 @@ concurrency:
 jobs:
   mac:
     if: github.repository == 'lixiaoyu9429-blip/mash-app'
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
