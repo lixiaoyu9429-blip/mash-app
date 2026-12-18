@@ -1,4 +1,4 @@
-//! Compare views only to detect settling and scroll boundaries. Visits are
+//! Compare background views only to detect scroll boundaries. Visits are
 //! keyed by names in the pinned chapter, never by a camera-dependent hash.
 use crate::screen::QuestPage;
 
@@ -21,19 +21,14 @@ pub(super) fn stable(a: &QuestPage, b: &QuestPage) -> bool {
     match (a, b) {
         (Reward { y }, Reward { y: other }) => (y - other).abs() < 0.01,
         (
-            Map {
-                chapter,
-                view,
-                nodes,
-            },
+            Map { chapter, nodes, .. },
             Map {
                 chapter: next,
-                view: after,
                 nodes: found,
+                ..
             },
         ) => {
             chapter == next
-                && similar(view, after)
                 && nodes.len() == found.len()
                 && nodes.iter().zip(found).all(|(x, y)| {
                     x.name == y.name && (x.x - y.x).abs() < 0.01 && (x.y - y.y).abs() < 0.01
@@ -43,25 +38,24 @@ pub(super) fn stable(a: &QuestPage, b: &QuestPage) -> bool {
             Detail {
                 chapter,
                 place,
-                view,
                 top,
                 bottom,
                 rows,
+                ..
             },
             Detail {
                 chapter: next,
                 place: name,
-                view: after,
                 top: t,
                 bottom: b,
                 rows: found,
+                ..
             },
         ) => {
             chapter == next
                 && place == name
                 && top == t
                 && bottom == b
-                && similar(view, after)
                 && rows.len() == found.len()
                 && rows.iter().zip(found).all(|(x, y)| {
                     x.name == y.name && x.progress == y.progress && (x.y - y.y).abs() < 0.01

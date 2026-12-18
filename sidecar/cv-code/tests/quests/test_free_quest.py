@@ -186,8 +186,25 @@ def test_named_badges_keep_identity_when_map_moves_and_ignore_hud():
         words = [word(name, x+dx, y+dy) for name, (x, y) in zip(labels, coords)]
         frame = image(filename)
         assert [n["name"] for n in fq._nodes(frame, words)] == labels
-        with pytest.raises(fq.Uncertain):
-            fq._nodes(frame, words[:-1])
+        assert [n["name"] for n in fq._nodes(frame, words[:-1])] == labels[:-1]
+
+
+def test_dubai_short_label_gap_and_unreadable_neighbors_are_local_to_each_badge():
+    frame = np.zeros((1080, 1920, 3), np.uint8)
+    for x, y in [(1015, 494), (1860, 315), (1874, 508)]:
+        cv2.circle(frame, (x, y), 30, (0, 95, 245), -1)
+        cv2.putText(frame, "1", (x-13, y+15), cv2.FONT_HERSHEY_SIMPLEX, 1.4, (255, 255, 255), 4)
+    port = word("迪拜云溪港", .493, .579)
+    plaza = word("喷泉广场", .94, .391)
+    mall = word("高扬购物中心", .94, .629)
+
+    def names(*words):
+        return [n["name"] for n in fq._nodes(frame, words)]
+
+    assert names(port, plaza, mall) == [plaza.text, port.text, mall.text]
+    for neighbor in ([], [replace(plaza, score=.35)], [plaza, word("另一个地点", .95, .4)]):
+        assert names(port, mall, *neighbor) == [port.text, mall.text]
+    assert names(port, plaza, replace(mall, text=plaza.text)) == [port.text]
 
 
 def test_crater_above_level_hud_keeps_one_place_and_rejects_ambiguity():
@@ -200,8 +217,7 @@ def test_crater_above_level_hud_keeps_one_place_and_rejects_ambiguity():
     for words in ([level], [label, level, word("地点乙", .23, .85)],
                   [label, replace(level, text="等级观测站")],
                   [replace(label, score=.64), level]):
-        with pytest.raises(fq.Uncertain):
-            fq._nodes(frame, words)
+        assert fq._nodes(frame, words) == []
     assert not fq._level_hud(replace(level, x=.75))
     assert not fq._level_hud(replace(level, y=.48))
 
@@ -213,10 +229,8 @@ def test_badge_above_weekly_widget_keeps_only_unambiguous_place():
     labels = [word("地点甲", .407, .736), word("周常任务", .423, .796),
               word("完成5/7", .417, .815), word("剩余3日", .41, .828)]
     assert [n["name"] for n in fq._nodes(frame, labels)] == ["地点甲"]
-    with pytest.raises(fq.Uncertain):
-        fq._nodes(frame, labels + [word("地点乙", .420, .795)])
-    with pytest.raises(fq.Uncertain):
-        fq._nodes(frame, labels[1:])
+    assert fq._nodes(frame, labels + [word("地点乙", .420, .795)]) == []
+    assert fq._nodes(frame, labels[1:]) == []
     assert not fq._weekly_hud(word("剩余3日", .8, .815))
 
 

@@ -5,6 +5,7 @@ mash-app PR #143 (MIT). A badge is only a reason to inspect a named place.
 """
 import re
 import unicodedata
+from collections import Counter
 from dataclasses import dataclass
 
 import cv2
@@ -111,16 +112,16 @@ def _nodes(img, words):
             continue  # number inside the badge
         # A permanent label is more stable under camera motion than the icon.
         labels = [t for t in words if abs(t.x - (bx - .034)) < .042
-                  and .112 < t.y - by < .242 and t.text not in ("上一次", "上次执行")
+                  and .09 < t.y - by < .242 and t.text not in ("上一次", "上次执行")
                   and not _weekly_hud(t) and not _level_hud(t)
                   and re.search(r"[\u4e00-\u9fffA-Za-z]", t.text)]
-        if any(NON_FREE.search(t.text) for t in labels):
+        # Read each badge independently. A clipped neighbor cannot veto the map.
+        if len(labels) != 1 or labels[0].score < .86 or NON_FREE.search(labels[0].text):
             continue
-        name = _place_name(_one(labels, "红点对应的地点名称无法唯一确认"))
-        if any(n["name"] == name for n in nodes):
-            raise Uncertain("多个地点名称相同")
+        name = _place_name(labels[0].text)
         nodes.append({"name": name, "x": round(bx - .034, 4), "y": round(by + .066, 4)})
-    return sorted(nodes, key=lambda n: (n["y"], n["x"]))
+    counts = Counter(n["name"] for n in nodes)
+    return sorted((n for n in nodes if counts[n["name"]] == 1), key=lambda n: (n["y"], n["x"]))
 
 
 def _infinity(mask):

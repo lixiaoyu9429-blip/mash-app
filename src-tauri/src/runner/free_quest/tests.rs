@@ -657,30 +657,38 @@ fn unlocked_node_needs_new_frames_and_never_overrides_a_chapter_mismatch() {
 }
 
 #[test]
-fn list_start_closes_once_reopens_only_the_original_and_uses_the_new_position() {
+fn map_uses_the_badge_position_even_when_the_background_animates() {
+    let mut r = Replay(Plan::new(false), 0);
+    assert_eq!(r.frame(map(&["甲"], 0.3)), Ok(Step::Wait));
+    assert_eq!(r.frame(map(&["甲"], 0.5)), Ok(Step::Wait));
+    let mut page = map(&["甲"], 0.5);
+    if let QuestPage::Map { view, .. } = &mut page {
+        *view = "5".repeat(128);
+    }
+    assert_eq!(r.frame(page), Ok(Step::Open("甲".into(), 0.5, 0.45)));
+}
+
+#[test]
+fn list_start_enters_first_visible_unfinished_row_without_a_map_round_trip() {
     let mut r = Replay(Plan::new(false).with_limit(Some(1)), 0);
-    assert_eq!(
-        r.pair(list("乙", Some(1))),
-        Ok(Step::CheckStart("乙".into()))
-    );
-    assert_eq!(r.pair(list("乙", Some(1))), Ok(Step::Wait));
-    assert_eq!(
-        r.pair(map(&["甲", "乙"], 0.3)),
-        Ok(Step::Open("乙".into(), 0.4, 0.45))
-    );
-    let mut reopened = list("乙", Some(1));
-    if let QuestPage::Detail { rows, .. } = &mut reopened {
+    let mut page = list("乙", Some(1));
+    if let QuestPage::Detail { rows, top, .. } = &mut page {
+        *top = false;
         rows[0].y = 0.52;
         rows.insert(
             0,
             FreeRow {
-                name: "另一关".into(),
-                progress: 0,
+                name: "已完成".into(),
+                progress: 3,
                 y: 0.26,
             },
         );
     }
-    assert_eq!(r.pair(reopened), Ok(Step::Enter("宅邸残迹".into(), 0.52)));
+    assert_eq!(r.frame(page.clone()), Ok(Step::Wait));
+    if let QuestPage::Detail { view, .. } = &mut page {
+        *view = "e".repeat(128);
+    }
+    assert_eq!(r.frame(page), Ok(Step::Enter("宅邸残迹".into(), 0.52)));
     r.win();
     let Step::Settled(_, resume) = r.pair(list("乙", Some(2))).unwrap() else {
         panic!()
@@ -698,34 +706,35 @@ fn list_start_closes_once_reopens_only_the_original_and_uses_the_new_position() 
 }
 
 #[test]
-fn list_start_rejects_wrong_chapter_missing_or_duplicate_original_and_changed_rows() {
-    let mut wrong = map(&["乙"], 0.3);
-    if let QuestPage::Map { chapter, .. } = &mut wrong {
+fn direct_start_still_checks_place_chapter_and_progress_on_return() {
+    let mut wrong = list("乙", Some(2));
+    if let QuestPage::Detail { chapter, .. } = &mut wrong {
         *chapter = "另一个章节".into();
     }
-    for bad_map in [wrong, map(&["甲"], 0.3), map(&["乙", "乙"], 0.3)] {
-        let mut r = Replay(Plan::new(false), 0);
-        assert!(matches!(
-            r.pair(list("乙", Some(1))),
-            Ok(Step::CheckStart(_))
-        ));
-        assert!(r.pair(bad_map).is_err());
-    }
-    let mut wrong_row = list("乙", Some(1));
-    if let QuestPage::Detail { rows, .. } = &mut wrong_row {
-        rows[0].name = "另一关".into();
-    }
-    for bad_list in [
-        wrong_row,
-        list("甲", Some(1)),
+    for bad in [
+        wrong,
+        list("甲", Some(2)),
+        list("乙", Some(1)),
         list("乙", Some(0)),
-        list("乙", Some(2)),
-        list("乙", Some(3)),
     ] {
         let mut r = Replay(Plan::new(false), 0);
-        r.pair(list("乙", Some(1))).unwrap();
-        r.pair(map(&["乙"], 0.3)).unwrap();
-        assert!(r.pair(bad_list).is_err());
+        assert!(matches!(r.pair(list("乙", Some(1))), Ok(Step::Enter(..))));
+        r.win();
+        assert!(r.pair(bad).is_err());
+    }
+}
+
+#[test]
+fn direct_start_waits_for_two_matching_cards_in_every_battle_scope() {
+    for limit in [Some(1), Some(2), None] {
+        let mut r = Replay(Plan::new(false).with_limit(limit), 0);
+        assert_eq!(r.frame(list("甲", Some(0))), Ok(Step::Wait));
+        assert_eq!(r.frame(list("乙", Some(0))), Ok(Step::Wait));
+        assert_eq!(r.frame(list("乙", Some(2))), Ok(Step::Wait));
+        assert_eq!(
+            r.frame(list("乙", Some(2))),
+            Ok(Step::Enter("宅邸残迹".into(), 0.26))
+        );
     }
 }
 

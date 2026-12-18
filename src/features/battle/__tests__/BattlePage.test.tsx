@@ -203,7 +203,7 @@ describe("BattlePage", () => {
     expect(screen.getByRole("radio", { name: "当前关卡" })).toBeChecked();
     await user.click(screen.getByRole("radio", { name: /自由本首通/ }));
     expect(screen.queryByRole("spinbutton", { name: "重复次数" })).not.toBeInTheDocument();
-    expect(screen.getByText(/列表启动时会先回图，再重开同名地点/)).toBeInTheDocument();
+    expect(screen.getByText(/直接进入首个完整显示的未首通自由本/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "开始任务" }));
     expect(invoke).toHaveBeenLastCalledWith("start_free_quest_automation", { projectId: PROJECT.id, scope: "one" });
     expect(onAutomationStart).toHaveBeenCalledWith(null);
