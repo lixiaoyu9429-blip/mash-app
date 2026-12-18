@@ -21,6 +21,11 @@ impl Runner {
         let Some(mut chapter) = self.chapter.take() else {
             return Ok(false);
         };
+        let tag = if self.config.free_quest {
+            "FreeQuest"
+        } else {
+            "BattleResult"
+        };
         let decision = chapter.0.route(screen);
         let decision = match decision {
             Ok(Step::Inspect) => {
@@ -29,19 +34,35 @@ impl Runner {
             }
             other => other,
         };
+        // Count the round before deciding whether another input is allowed.
+        // A stop request during accounting or slow I/O must not start a new fight.
+        let decision = match decision {
+            Ok(Step::Settled(message, resume)) if !self.is_cancelled() => {
+                let confirmed = Instant::now();
+                self.emit(tag, &message);
+                self.record_quest_battle_completion();
+                self.settlement = Settlement::default();
+                if !self.config.free_quest || self.should_stop_after_current() {
+                    self.run
+                        .finish_after_settlement(self.should_stop_after_current());
+                    Ok(Step::Wait)
+                } else if self.is_cancelled() || confirmed.elapsed() >= POLL_INTERVAL {
+                    Ok(Step::Wait)
+                } else {
+                    chapter.0.resume(resume)
+                }
+            }
+            Ok(Step::Settled(..)) => Ok(Step::Wait),
+            other => other,
+        };
         self.chapter = Some(chapter);
         let step = decision.map_err(|reason| format!("国服地图识别停止，{reason}"))?;
         if self.is_cancelled() {
             return Ok(true);
         }
-        let tag = if self.config.free_quest {
-            "FreeQuest"
-        } else {
-            "BattleResult"
-        };
         match step {
             Step::Delegate => return Ok(false),
-            Step::Inspect => unreachable!(),
+            Step::Inspect | Step::Settled(..) => unreachable!(),
             Step::Wait => return Ok(true),
             Step::Verified(name) => {
                 self.emit(
@@ -59,15 +80,6 @@ impl Runner {
             Step::NoAp => {
                 self.emit(tag, "行动力不足，未使用恢复道具");
                 self.run.finish_with_reason(BattleStopReason::ApUnavailable);
-            }
-            Step::Settled(message) => {
-                self.emit(tag, &message);
-                self.record_quest_battle_completion();
-                self.settlement = Settlement::default();
-                if !self.config.free_quest || self.should_stop_after_current() {
-                    self.run
-                        .finish_after_settlement(self.should_stop_after_current());
-                }
             }
             Step::Reward(y) => {
                 self.emit(tag, "已确认获得奖励及继续提示");

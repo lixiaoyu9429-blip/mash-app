@@ -87,7 +87,7 @@ fn three_stages_each_require_a_fresh_departure_and_verified_progress() {
         }
         assert!(matches!(
             r.pair(list("甲", Some(progress))),
-            Ok(Step::Settled(_))
+            Ok(Step::Settled(..))
         ));
         let step = r.pair(list("甲", Some(progress))).unwrap();
         if progress == 3 {
@@ -127,7 +127,7 @@ fn ordinary_cn_fallback_uses_two_map_frames_then_settles_without_a_tap() {
     let mut r = Replay(Plan::new(true), 0);
     assert_eq!(r.0.route(Unknown), Ok(Step::Delegate));
     assert_eq!(r.0.route(BattleResultLoot), Ok(Step::Delegate));
-    assert!(matches!(r.pair(list("甲", Some(3))), Ok(Step::Settled(_))));
+    assert!(matches!(r.pair(list("甲", Some(3))), Ok(Step::Settled(..))));
     let mut ordinary = Plan::new(true);
     ordinary.route(BattleResultLoot).unwrap();
     assert_eq!(ordinary.route(BattleResultContinue), Ok(Step::Delegate));
@@ -142,7 +142,7 @@ fn bare_map_without_reward_reopens_only_the_original_place() {
         r.pair(map(&["乙", "甲"], 0.5)),
         Ok(Step::Open("甲".into(), 0.6, 0.45))
     );
-    assert!(matches!(r.pair(list("甲", Some(1))), Ok(Step::Settled(_))));
+    assert!(matches!(r.pair(list("甲", Some(1))), Ok(Step::Settled(..))));
     let mut r = Replay::started();
     r.win();
     assert!(r.pair(map(&["乙"], 0.5)).is_err());
@@ -156,7 +156,7 @@ fn repeat_is_closed_once_and_an_unchanged_reward_is_not_retapped() {
     assert_eq!(r.0.route(BattleResultContinue), Ok(Step::Wait));
     assert_eq!(r.pair(QuestPage::Reward { y: 0.9 }), Ok(Step::Reward(0.9)));
     assert_eq!(r.pair(QuestPage::Reward { y: 0.9 }), Ok(Step::Wait));
-    assert!(matches!(r.pair(map(&["乙"], 0.2)), Ok(Step::Settled(_))));
+    assert!(matches!(r.pair(map(&["乙"], 0.2)), Ok(Step::Settled(..))));
 }
 
 #[test]
@@ -198,7 +198,7 @@ fn late_first_clear_reward_needs_two_fresh_frames_and_only_one_tap() {
         assert_eq!(r.frame(reward.clone()), Ok(Step::Wait));
         assert_eq!(r.frame(reward.clone()), Ok(Step::Reward(0.9)));
         assert_eq!(r.pair(reward), Ok(Step::Wait));
-        assert!(matches!(r.pair(list("甲", Some(3))), Ok(Step::Settled(_))));
+        assert!(matches!(r.pair(list("甲", Some(3))), Ok(Step::Settled(..))));
     }
 }
 
@@ -325,7 +325,7 @@ fn wire_format_requires_frame_id_and_a_known_kind() {
 fn stale_row_cannot_reenter_a_confirmed_clear() {
     let mut r = Replay::started();
     r.win();
-    assert!(matches!(r.pair(list("甲", Some(3))), Ok(Step::Settled(_))));
+    assert!(matches!(r.pair(list("甲", Some(3))), Ok(Step::Settled(..))));
     assert!(r.pair(list("甲", Some(2))).is_err());
 }
 
@@ -350,7 +350,7 @@ fn single_quest_pins_the_name_across_reordering_and_stops_on_the_map() {
                 },
             );
         }
-        assert!(matches!(r.pair(page.clone()), Ok(Step::Settled(_))));
+        assert!(matches!(r.pair(page.clone()), Ok(Step::Settled(..))));
         let next = r.pair(page).unwrap();
         if progress == 3 {
             assert_eq!(next, Step::Close);
@@ -385,7 +385,7 @@ fn single_quest_reward_then_bare_map_does_not_open_another_location() {
     r.pair(list("甲", Some(2))).unwrap();
     r.win();
     assert_eq!(r.pair(QuestPage::Reward { y: 0.9 }), Ok(Step::Reward(0.9)));
-    assert!(matches!(r.pair(map(&["乙"], 0.4)), Ok(Step::Settled(_))));
+    assert!(matches!(r.pair(map(&["乙"], 0.4)), Ok(Step::Settled(..))));
     assert!(matches!(r.pair(map(&["乙"], 0.4)), Ok(Step::Verified(_))));
 }
 
@@ -413,7 +413,7 @@ fn scrolled_progress_reenters_verified_row_without_rewinding_or_changing_target(
                 },
             );
         }
-        assert!(matches!(r.pair(page.clone()), Ok(Step::Settled(_))));
+        assert!(matches!(r.pair(page.clone()), Ok(Step::Settled(..))));
         assert_eq!(r.pair(page), Ok(Step::Enter("宅邸残迹".into(), 0.3255)));
     }
 }
@@ -435,7 +435,7 @@ fn two_distinct_places_with_same_title_take_six_battles_then_stop_on_map() {
             r.win();
             assert!(matches!(
                 r.pair(list(place, Some(before + 1))),
-                Ok(Step::Settled(_))
+                Ok(Step::Settled(..))
             ));
         }
         assert_eq!(r.pair(list(place, Some(3))), Ok(Step::Close));
@@ -457,11 +457,11 @@ fn two_quests_can_share_a_place_and_finish_via_bare_map() {
             y: 0.53,
         });
     }
-    assert!(matches!(r.pair(page.clone()), Ok(Step::Settled(_))));
+    assert!(matches!(r.pair(page.clone()), Ok(Step::Settled(..))));
     assert_eq!(r.pair(page), Ok(Step::Enter("下一关".into(), 0.53)));
     r.win();
     r.pair(QuestPage::Reward { y: 0.9 }).unwrap();
-    assert!(matches!(r.pair(map(&["乙"], 0.4)), Ok(Step::Settled(_))));
+    assert!(matches!(r.pair(map(&["乙"], 0.4)), Ok(Step::Settled(..))));
     assert_eq!(
         r.pair(map(&["乙"], 0.4)),
         Ok(Step::Verified("下一关".into()))
@@ -501,4 +501,127 @@ fn cannot_credit_two_matching_rows_or_change_target_on_unexpected_completion() {
     r.win();
     r.pair(list("甲", Some(1))).unwrap();
     assert!(r.pair(list("甲", Some(3))).is_err());
+}
+
+#[test]
+fn one_fresh_pair_can_settle_and_reenter_or_close_without_an_extra_poll() {
+    for limit in [None, Some(1), Some(2)] {
+        let mut r = Replay(Plan::new(false).with_limit(limit), 0);
+        r.pair(map(&["甲"], 0.3)).unwrap();
+        r.pair(list("甲", Some(0))).unwrap();
+        for progress in 1..=3 {
+            r.win();
+            let mut page = list("甲", Some(progress));
+            if let QuestPage::Detail { rows, top, .. } = &mut page {
+                rows[0].y = 0.3255;
+                *top = progress == 3;
+            }
+            let Step::Settled(_, resume) = r.pair(page).unwrap() else {
+                panic!("expected one settlement after two fresh frames");
+            };
+            let step = r.0.resume(resume).unwrap();
+            if progress < 3 {
+                assert_eq!(step, Step::Enter("宅邸残迹".into(), 0.3255));
+            } else {
+                assert_eq!(step, Step::Close);
+            }
+        }
+        let next = r.pair(map(&["甲", "乙"], 0.3)).unwrap();
+        if limit == Some(1) {
+            assert_eq!(next, Step::Verified("宅邸残迹".into()));
+        } else {
+            assert_eq!(next, Step::Open("乙".into(), 0.4, 0.45));
+        }
+    }
+}
+
+#[test]
+fn changing_row_and_replayed_frame_cannot_trigger_immediate_reentry() {
+    let mut r = Replay::started();
+    r.win();
+    let page = list("甲", Some(1));
+    assert_eq!(r.frame(page.clone()), Ok(Step::Wait));
+    assert_eq!(
+        r.0.observe(QuestFrame {
+            page: page.clone(),
+            frame_id: r.1
+        }),
+        Ok(Step::Wait)
+    );
+    assert_eq!(r.frame(page.clone()), Ok(Step::Wait));
+    let mut shifted = page;
+    if let QuestPage::Detail { rows, .. } = &mut shifted {
+        rows[0].y = 0.52;
+    }
+    assert_eq!(r.frame(shifted.clone()), Ok(Step::Wait));
+    let Step::Settled(_, resume) = r.frame(shifted).unwrap() else {
+        panic!()
+    };
+    assert_eq!(r.0.resume(resume), Ok(Step::Enter("宅邸残迹".into(), 0.52)));
+}
+
+#[test]
+fn resumed_entry_checks_position_and_dropped_continuation_needs_two_new_frames() {
+    let mut r = Replay::started();
+    r.win();
+    let mut invalid = list("甲", Some(1));
+    if let QuestPage::Detail { rows, .. } = &mut invalid {
+        rows[0].y = 0.8;
+    }
+    let Step::Settled(_, resume) = r.pair(invalid).unwrap() else {
+        panic!()
+    };
+    assert!(r.0.resume(resume).is_err());
+
+    let mut r = Replay::started();
+    r.win();
+    // The runner can discard the immediate action if accounting took too long.
+    assert!(matches!(r.pair(list("甲", Some(1))), Ok(Step::Settled(..))));
+    assert_eq!(
+        r.pair(list("甲", Some(1))),
+        Ok(Step::Enter("宅邸残迹".into(), 0.26))
+    );
+}
+
+#[test]
+fn incomplete_list_or_another_quest_must_be_inspected_again() {
+    for more_rows in [false, true] {
+        let mut r = Replay::started();
+        r.win();
+        let mut page = list("甲", Some(3));
+        if let QuestPage::Detail { rows, bottom, .. } = &mut page {
+            if more_rows {
+                rows.push(FreeRow {
+                    name: "下一关".into(),
+                    progress: 0,
+                    y: 0.52,
+                });
+            } else {
+                *bottom = false;
+            }
+        }
+        let Step::Settled(_, resume) = r.pair(page.clone()).unwrap() else {
+            panic!()
+        };
+        assert_eq!(r.0.resume(resume), Ok(Step::Wait));
+        let next = r.pair(page).unwrap();
+        if more_rows {
+            assert_eq!(next, Step::Enter("下一关".into(), 0.52));
+        } else {
+            assert_eq!(next, Step::Scroll(Drag::ListNext));
+        }
+    }
+}
+
+#[test]
+fn final_reward_and_confirmed_bare_map_can_finish_immediately() {
+    let mut r = Replay(Plan::new(false).with_limit(Some(1)), 0);
+    r.pair(map(&["甲"], 0.3)).unwrap();
+    r.pair(list("甲", Some(2))).unwrap();
+    r.win();
+    assert_eq!(r.pair(QuestPage::Reward { y: 0.9 }), Ok(Step::Reward(0.9)));
+    let Step::Settled(_, resume) = r.pair(map(&["乙"], 0.3)).unwrap() else {
+        panic!()
+    };
+    assert_eq!(r.0.resume(resume), Ok(Step::Verified("宅邸残迹".into())));
 }

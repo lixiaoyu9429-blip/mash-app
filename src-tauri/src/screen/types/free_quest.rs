@@ -40,7 +40,7 @@ pub(crate) struct MapNode {
     pub y: f64,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq)]
 pub(crate) struct FreeRow {
     pub name: String,
     pub y: f64,

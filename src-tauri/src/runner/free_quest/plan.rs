@@ -14,10 +14,20 @@ pub(super) enum Step {
     Close,
     Reward(f64),
     EndRepeat,
-    Settled(String),
+    Settled(String, Resume),
     Finish,
     Verified(String),
     NoAp,
+}
+
+// One-shot continuation of the just-verified frame pair. Never keep a
+// coordinate on the plan or carry it over to another polling iteration.
+#[derive(Debug, PartialEq)]
+pub(super) enum Resume {
+    Recheck,
+    Reenter(FreeRow),
+    Close,
+    Verified(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -229,7 +239,10 @@ impl Plan {
         }
         if self.ordinary {
             // Match the ordinary battle's one settlement, never start a map scan.
-            return Ok(Step::Settled("已确认返回地图，结束当前任务".into()));
+            return Ok(Step::Settled(
+                "已确认返回地图，结束当前任务".into(),
+                Resume::Recheck,
+            ));
         }
         let chapter = match &frame.page {
             Map { chapter, .. } | Detail { chapter, .. } => chapter,
@@ -286,7 +299,14 @@ impl Plan {
                     let (name, _) = self.pending.take().ok_or("缺少待确认的自由本")?;
                     self.record_progress(&name, 3);
                     self.transition(Map);
-                    return Ok(Step::Settled(format!("「{name}」已领取奖励并返回地图")));
+                    let resume = match self.cleared_target() {
+                        Some(target) => Resume::Verified(target.to_owned()),
+                        None => Resume::Recheck,
+                    };
+                    return Ok(Step::Settled(
+                        format!("「{name}」已领取奖励并返回地图"),
+                        resume,
+                    ));
                 }
                 // Some stages return to the bare map. Open only the SAME place
                 // and verify progress before recording a round or entering again.
@@ -356,7 +376,18 @@ impl Plan {
                 self.record_progress(&row.name, row.progress);
                 self.pending = None;
                 self.list = ListScan::default();
-                return Ok(Step::Settled(message));
+                // Both frames matched the place, full set of rows, progress and
+                // scroll bounds. A different quest still needs its own fresh pair.
+                let resume = if row.progress < 3 {
+                    Resume::Reenter(row.clone())
+                } else if self.cleared_target().is_some()
+                    || (top && bottom && rows.iter().all(|r| r.progress == 3))
+                {
+                    Resume::Close
+                } else {
+                    Resume::Recheck
+                };
+                return Ok(Step::Settled(message, resume));
             }
         }
         if let Some(name) = self.cleared_target() {
@@ -381,32 +412,7 @@ impl Plan {
                 None
             };
             if let Some(row) = candidate {
-                if row.progress >= 3 {
-                    return Err("未确认出击的关卡进度发生变化".into());
-                }
-                if row.name.is_empty() || !(0.23..0.75).contains(&row.y) {
-                    return Err("自由本名称或卡片位置异常".into());
-                }
-                if self
-                    .confirmed
-                    .get(&(self.place.clone(), row.name.clone()))
-                    .is_some_and(|progress| *progress != row.progress)
-                {
-                    return Err("已确认的关卡进度发生变化，停止重入".into());
-                }
-                let key = (self.place.clone(), row.name.clone(), row.progress);
-                let budget = self.limit.map_or(240, |count| count * 3);
-                if self.attempted.len() >= budget || !self.attempted.insert(key) {
-                    return Err("重复的自由本进度或已达到出击上限".into());
-                }
-                if self.target.is_none() {
-                    self.target = Some((self.place.clone(), row.name.clone()));
-                }
-                self.pending = Some((row.name.clone(), row.progress));
-                self.exit = Exit::default();
-                self.battle_seen = false;
-                self.transition(Departing);
-                return Ok(Step::Enter(row.name.clone(), row.y));
+                return self.enter(row);
             }
         }
         if scanning && bottom {
@@ -417,5 +423,53 @@ impl Plan {
             return Ok(Step::Close);
         }
         Ok(Step::Scroll(self.list.scroll(view)?))
+    }
+
+    pub(super) fn resume(&mut self, resume: Resume) -> Result<Step, String> {
+        match resume {
+            Resume::Recheck => Ok(Step::Wait),
+            Resume::Verified(name) => Ok(Step::Verified(name)),
+            Resume::Close => {
+                self.transition(Phase::Closing);
+                Ok(Step::Close)
+            }
+            Resume::Reenter(row) => self.enter(&row),
+        }
+    }
+
+    fn enter(&mut self, row: &FreeRow) -> Result<Step, String> {
+        if self
+            .target
+            .as_ref()
+            .is_some_and(|(place, name)| place != &self.place || name != &row.name)
+        {
+            return Err("当前自由本与已锁定的关卡不符".into());
+        }
+        if row.progress >= 3 {
+            return Err("未确认出击的关卡进度发生变化".into());
+        }
+        if row.name.is_empty() || !(0.23..0.75).contains(&row.y) {
+            return Err("自由本名称或卡片位置异常".into());
+        }
+        if self
+            .confirmed
+            .get(&(self.place.clone(), row.name.clone()))
+            .is_some_and(|progress| *progress != row.progress)
+        {
+            return Err("已确认的关卡进度发生变化，停止重入".into());
+        }
+        let key = (self.place.clone(), row.name.clone(), row.progress);
+        let budget = self.limit.map_or(240, |count| count * 3);
+        if self.attempted.len() >= budget || !self.attempted.insert(key) {
+            return Err("重复的自由本进度或已达到出击上限".into());
+        }
+        if self.target.is_none() {
+            self.target = Some((self.place.clone(), row.name.clone()));
+        }
+        self.pending = Some((row.name.clone(), row.progress));
+        self.exit = Exit::default();
+        self.battle_seen = false;
+        self.transition(Phase::Departing);
+        Ok(Step::Enter(row.name.clone(), row.y))
     }
 }
