@@ -237,19 +237,30 @@ def _recheck_ordeal_three(ocr, img, sub):
     return title
 
 
-def _verify_white_subtitle(ocr, img):
-    # A location label can overlap the italic subtitle. Only retry this
-    # strip when the independent Chinese heading has already matched.
+def _verify_ordeal_three_subtitle(ocr, img):
+    # The last l of Call and the first stroke of III can merge in OCR.
+    # Check the three white stems between the serifs independently, then
+    # read the words without the numeral. Coordinates are for 1920x1080.
     if ocr is None:
         return False
-    white = cv2.inRange(img[70:126, 1580:1915], (185, 185, 185), (255, 255, 255))
-    padded = cv2.copyMakeBorder(white, 32, 32, 32, 32, cv2.BORDER_CONSTANT)
-    data = _ocr_region(ocr, cv2.cvtColor(padded, cv2.COLOR_GRAY2BGR), FULL)
+    stems = cv2.inRange(img[90:112, 1857:1899], (185, 185, 185), (255, 255, 255))
+    count, _, stats, centers = cv2.connectedComponentsWithStats(stems)
+    if count != 4:  # background and exactly three white components
+        return False
+    order = np.argsort(centers[1:, 0]) + 1
+    for idx, expected in zip(order, (12, 21.5, 31)):
+        _, _, width, height, area = stats[idx]
+        if (abs(centers[idx, 0] - expected) > 2 or height != stems.shape[0]
+                or not 5 <= width <= 9 or not 54 <= area <= 102):
+            return False
+
+    words = cv2.copyMakeBorder(img[70:126, 1580:1858], 32, 32, 32, 32, cv2.BORDER_CONSTANT)
+    data = _ocr_region(ocr, words, FULL)
     if data.get("error"):
         return False
     tokens = sorted((Word.read(f) for f in data["fragments"]), key=lambda t: t.x)
     return (all(t.score >= .86 for t in tokens)
-            and "".join(t.text for t in tokens) == "ordealcalliii")
+            and "".join(t.text for t in tokens) == "ordealcall")
 
 
 def _classify(img, words, *, ocr=None):
@@ -263,7 +274,7 @@ def _classify(img, words, *, ocr=None):
     if chapter == "新灵长后继战原型肇始" and not sub.endswith("ordealcalliii"):
         if (re.search(r"ordealcall(?:[ivx]+|[0-9]+)$", sub)
                 or (CHAPTER.search(sub) and "ordealcall" not in sub)
-                or not _verify_white_subtitle(ocr, img)):
+                or not _verify_ordeal_three_subtitle(ocr, img)):
             raise Uncertain("无法确认原型肇始的章节编号，等待地图标题清晰")
     elif not CHAPTER.search(chapter + sub):
         raise Uncertain("未确认常驻章节标题")

@@ -70,16 +70,17 @@ def test_ordeal_three_overlay_needs_exact_recheck_of_title_and_number(monkeypatc
         fq._classify(frame, words[:3] + [word("ordealcallii", .92, .09)], ocr=object())
 
 
-def test_map_label_over_subtitle_needs_exact_white_text_and_chinese_heading(monkeypatch):
+def test_map_label_over_subtitle_requires_heading_words_and_three_distinct_stems(monkeypatch):
     frame = np.zeros((1080, 1920, 3), np.uint8)
-    frame[90:110, 1660:1680] = (220, 220, 220)
-    frame[90:110, 1700:1720] = (130, 220, 230)
+    for x in (1869, 1879, 1888):
+        for y in range(22):
+            left = x - y // 6
+            frame[90 + y, left:left+4] = 255
     words = [word("返回", .08, .05), word("菜单", .92, .91),
              word("新灵长后继战原型肇始", .84, .04), word("ordealcalfm", .92, .09)]
+
     def read(_, crop, region):
-        assert region == fq.FULL
-        assert crop.shape == (120, 399, 3)
-        assert crop[60, 120].min() == 255 and crop[60, 160].max() == 0
+        assert region == fq.FULL and crop.shape == (120, 342, 3)
         return result
 
     def subtitle(text, score=.94):
@@ -87,14 +88,19 @@ def test_map_label_over_subtitle_needs_exact_white_text_and_chinese_heading(monk
                                    region=dict(x=.1, y=.3, w=.8, h=.4))])
 
     monkeypatch.setattr(fq, "_ocr_region", read)
-    result = subtitle("Ordeal Call Ⅲ")
+    result = subtitle("Ordeal Call")
     assert fq._classify(frame, words, ocr=object())["chapter"] == words[2].text
     for unsafe in [words[:2] + [word("其他章节", .84, .04), words[3]],
                    words[:3] + [word("ordealcallii", .92, .09)],
                    words[:3] + [word("活动限定", .92, .09)]]:
         with pytest.raises(fq.Uncertain):
             fq._classify(frame, unsafe, ocr=object())
-    for result in [subtitle("Ordeal Call Ⅲ", .73), subtitle("Ordeal Call Ⅱ"),
+    for start, end, color in [(1884, 1899, 0), (1860, 1862, 255), (1870, 1885, 255)]:
+        damaged = frame.copy()
+        damaged[90:112, start:end] = color
+        with pytest.raises(fq.Uncertain):
+            fq._classify(damaged, words, ocr=object())
+    for result in [subtitle("Ordeal Call", .73), subtitle("Ordeal Cal"),
                    subtitle("Ordeal Call Ill"), {"error": "unavailable"}, {"fragments": []}]:
         with pytest.raises(fq.Uncertain):
             fq._classify(frame, words, ocr=object())
