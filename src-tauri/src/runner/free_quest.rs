@@ -30,7 +30,13 @@ impl Runner {
         let decision = match decision {
             Ok(Step::Inspect) => {
                 let frame = self.sidecar().inspect_free_quest()?;
-                chapter.0.observe(frame)
+                let step = chapter.0.observe(frame);
+                if matches!(step, Ok(Step::Wait)) {
+                    if let Some(issue) = chapter.0.return_issue() {
+                        self.emit(tag, &format!("正在核对战后画面，{issue}，暂不点击"));
+                    }
+                }
+                step
             }
             other => other,
         };

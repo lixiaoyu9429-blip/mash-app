@@ -90,8 +90,17 @@ def test_map_label_over_subtitle_requires_heading_words_and_three_distinct_stems
     monkeypatch.setattr(fq, "_ocr_region", read)
     result = subtitle("Ordeal Call")
     assert fq._classify(frame, words, ocr=object())["chapter"] == words[2].text
+    # The hotel name and the duplicated numeral occur on returning at 2/3.
+    duplicates = words[:3] + [word("马里昂酒店ordealcalliiiiii", .89, .09)]
+    for count in (4, 5, 6):
+        repeated = words[:3] + [word("马里昂酒店ordealcall" + "i" * count, .89, .09)]
+        assert fq._classify(frame, repeated, ocr=object())["chapter"] == words[2].text
+    for number in ("i", "ii", "iv", "v", "vi", "2", "iiiiiii"):
+        with pytest.raises(fq.Uncertain):
+            fq._classify(frame, words[:3] + [word("马里昂酒店ordealcall" + number, .89, .09)],
+                         ocr=object())
     for unsafe in [words[:2] + [word("其他章节", .84, .04), words[3]],
-                   words[:3] + [word("ordealcallii", .92, .09)],
+                   words[:3] + [word("lostbeltordealcalliiiiii", .92, .09)],
                    words[:3] + [word("活动限定", .92, .09)]]:
         with pytest.raises(fq.Uncertain):
             fq._classify(frame, unsafe, ocr=object())
@@ -100,10 +109,14 @@ def test_map_label_over_subtitle_requires_heading_words_and_three_distinct_stems
         damaged[90:112, start:end] = color
         with pytest.raises(fq.Uncertain):
             fq._classify(damaged, words, ocr=object())
+        with pytest.raises(fq.Uncertain):
+            fq._classify(damaged, duplicates, ocr=object())
     for result in [subtitle("Ordeal Call", .73), subtitle("Ordeal Cal"),
                    subtitle("Ordeal Call Ill"), {"error": "unavailable"}, {"fragments": []}]:
         with pytest.raises(fq.Uncertain):
             fq._classify(frame, words, ocr=object())
+        with pytest.raises(fq.Uncertain):
+            fq._classify(frame, duplicates, ocr=object())
 
 
 def test_unlocked_place_uses_same_name_on_both_pages():

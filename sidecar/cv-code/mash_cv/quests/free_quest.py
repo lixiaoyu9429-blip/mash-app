@@ -272,8 +272,12 @@ def _classify(img, words, *, ocr=None):
     if len(chapter) < 2 or NON_FREE.search(chapter + sub):
         raise Uncertain("未确认常驻章节标题")
     if chapter == "新灵长后继战原型肇始" and not sub.endswith("ordealcalliii"):
-        if (re.search(r"ordealcall(?:[ivx]+|[0-9]+)$", sub)
-                or (CHAPTER.search(sub) and "ordealcall" not in sub)
+        # At 1080p the translucent hotel label can make OCR duplicate
+        # each stem of III. A noncanonical run of 4–6 I's only permits
+        # the independent word + stem check. Reject real number conflicts.
+        numbered = re.search(r"ordealcall(?:[ivx]+|[0-9]+)$", sub)
+        if ((numbered and not re.fullmatch(r"ordealcalli{4,6}", numbered[0]))
+                or CHAPTER.search(sub.replace("ordealcall", ""))
                 or not _verify_ordeal_three_subtitle(ocr, img)):
             raise Uncertain("无法确认原型肇始的章节编号，等待地图标题清晰")
     elif not CHAPTER.search(chapter + sub):

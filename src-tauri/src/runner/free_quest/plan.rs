@@ -2,6 +2,9 @@
 use super::scan::{stable, Drag, ListScan, Sweep};
 use crate::screen::{FreeRow, MapNode, QuestFrame, QuestPage, Screen};
 use std::collections::HashSet;
+use std::time::{Duration, Instant};
+
+const RETURN_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Debug, PartialEq)]
 pub(super) enum Step {
@@ -50,6 +53,8 @@ struct Exit {
     saw_loot: bool,
     reward: bool,
     repeat_closed: bool,
+    started: Option<Instant>,
+    last_issue: Option<String>,
 }
 
 pub(super) struct Plan {
@@ -126,6 +131,37 @@ impl Plan {
         self.previous = None;
     }
 
+    // Full-frame OCR can take seconds per poll. Bound the entire return,
+    // including the reward prompt, and reject late results before any tap.
+    fn check_return_time(&self) -> Result<(), String> {
+        if self.phase == Phase::Returning
+            && self
+                .exit
+                .started
+                .is_some_and(|t| t.elapsed() >= RETURN_TIMEOUT)
+        {
+            let reason = self
+                .exit
+                .last_issue
+                .as_deref()
+                .unwrap_or("未确认稳定的地图或列表");
+            return Err(format!(
+                "战后回图等待超过 {} 秒（{}），{reason}",
+                RETURN_TIMEOUT.as_secs(),
+                self.place
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn return_issue(&self) -> Option<&str> {
+        if self.phase == Phase::Returning && !self.ordinary && self.waiting == 4 {
+            self.exit.last_issue.as_deref()
+        } else {
+            None
+        }
+    }
+
     fn wait(&mut self, reason: &str) -> Result<Step, String> {
         self.waiting += 1;
         let limit = match self.phase {
@@ -150,6 +186,7 @@ impl Plan {
     pub(super) fn route(&mut self, screen: Screen) -> Result<Step, String> {
         use Phase::*;
         use Screen::*;
+        self.check_return_time()?;
         if screen != Unknown {
             self.previous = None;
         }
@@ -190,6 +227,7 @@ impl Plan {
             (InQuest, Unknown) => Ok(Step::Delegate),
             (InQuest, BattleResultBond | BattleResultExp) if self.battle_seen => Ok(Step::Delegate),
             (InQuest, BattleResultLoot) if self.battle_seen => {
+                self.exit.started = Some(Instant::now());
                 self.exit.saw_loot = true;
                 self.transition(Returning);
                 Ok(Step::Delegate)
@@ -214,12 +252,16 @@ impl Plan {
 
     pub(super) fn observe(&mut self, frame: QuestFrame) -> Result<Step, String> {
         use QuestPage::*;
+        self.check_return_time()?;
         if frame.frame_id <= self.last_id {
             self.previous = None;
             return self.wait("视频帧未更新");
         }
         self.last_id = frame.frame_id;
         if let Unknown { reason } = frame.page {
+            if self.phase == Phase::Returning {
+                self.exit.last_issue = Some(reason.clone());
+            }
             self.previous = None;
             return self.wait(&reason);
         }
@@ -526,5 +568,46 @@ impl Plan {
         self.battle_seen = false;
         self.transition(Phase::Departing);
         Ok(Step::Enter(row.name.clone(), row.y))
+    }
+}
+
+#[cfg(test)]
+mod timeout_tests {
+    use super::*;
+
+    #[test]
+    fn expired_return_rejects_a_late_reward_and_does_not_reset_on_new_frames() {
+        let mut plan = Plan::new(false);
+        plan.phase = Phase::InQuest;
+        plan.battle_seen = true;
+        plan.place = "特别航路".to_owned();
+        assert_eq!(plan.route(Screen::BattleResultLoot), Ok(Step::Delegate));
+        let start = plan.exit.started.unwrap();
+        for id in 1..=4 {
+            assert_eq!(
+                plan.observe(QuestFrame {
+                    frame_id: id,
+                    page: QuestPage::Unknown {
+                        reason: "章节编号不清".into()
+                    },
+                }),
+                Ok(Step::Wait)
+            );
+        }
+        assert_eq!(plan.return_issue(), Some("章节编号不清"));
+        let page = QuestPage::Reward { y: 0.91 };
+        assert_eq!(
+            plan.observe(QuestFrame {
+                frame_id: 5,
+                page: page.clone()
+            }),
+            Ok(Step::Wait)
+        );
+        assert_eq!(plan.exit.started, Some(start));
+        plan.exit.started = Some(start - RETURN_TIMEOUT);
+        let err = plan.observe(QuestFrame { frame_id: 6, page }).unwrap_err();
+        assert!(err.contains("特别航路") && err.contains("章节编号不清"));
+        assert!(!plan.exit.reward);
+        assert_eq!(plan.route(Screen::BattleResultContinue), Err(err));
     }
 }
