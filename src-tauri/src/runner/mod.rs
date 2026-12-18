@@ -250,7 +250,7 @@ impl Runner {
         let rank_up_quest = config.rank_up_quest.clone().map(RankUpQuestRuntime::new);
         let interlude = config.interlude.map(InterludeRuntime::new);
         let chapter = (server == Server::Cn && rank_up_quest.is_none() && interlude.is_none())
-            .then(|| free_quest::Chapter::new(!config.free_quest, config.single_free_quest));
+            .then(|| free_quest::Chapter::new(!config.free_quest, config.free_quest_limit));
         Self {
             diagnostic_adb: adb,
             touch,

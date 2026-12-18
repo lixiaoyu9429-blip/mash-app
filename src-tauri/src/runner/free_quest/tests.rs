@@ -331,7 +331,7 @@ fn stale_row_cannot_reenter_a_confirmed_clear() {
 
 #[test]
 fn single_quest_pins_the_name_across_reordering_and_stops_on_the_map() {
-    let mut r = Replay(Plan::new(false).limit_to_first(true), 0);
+    let mut r = Replay(Plan::new(false).with_limit(Some(1)), 0);
     assert!(matches!(
         r.pair(map(&["甲", "乙"], 0.3)),
         Ok(Step::Open(..))
@@ -366,7 +366,7 @@ fn single_quest_pins_the_name_across_reordering_and_stops_on_the_map() {
 
 #[test]
 fn single_quest_will_not_switch_targets_when_the_original_row_disappears() {
-    let mut r = Replay(Plan::new(false).limit_to_first(true), 0);
+    let mut r = Replay(Plan::new(false).with_limit(Some(1)), 0);
     r.pair(map(&["甲"], 0.3)).unwrap();
     r.pair(list("甲", Some(1))).unwrap();
     r.win();
@@ -380,11 +380,125 @@ fn single_quest_will_not_switch_targets_when_the_original_row_disappears() {
 
 #[test]
 fn single_quest_reward_then_bare_map_does_not_open_another_location() {
-    let mut r = Replay(Plan::new(false).limit_to_first(true), 0);
+    let mut r = Replay(Plan::new(false).with_limit(Some(1)), 0);
     r.pair(map(&["甲"], 0.3)).unwrap();
     r.pair(list("甲", Some(2))).unwrap();
     r.win();
     assert_eq!(r.pair(QuestPage::Reward { y: 0.9 }), Ok(Step::Reward(0.9)));
     assert!(matches!(r.pair(map(&["乙"], 0.4)), Ok(Step::Settled(_))));
     assert!(matches!(r.pair(map(&["乙"], 0.4)), Ok(Step::Verified(_))));
+}
+
+#[test]
+fn scrolled_progress_reenters_verified_row_without_rewinding_or_changing_target() {
+    for limit in [None, Some(1), Some(2)] {
+        let mut r = Replay(Plan::new(false).with_limit(limit), 0);
+        r.pair(map(&["甲"], 0.3)).unwrap();
+        r.pair(list("甲", Some(0))).unwrap();
+        r.win();
+        let mut page = list("甲", Some(1));
+        if let QuestPage::Detail {
+            rows, top, bottom, ..
+        } = &mut page
+        {
+            *top = false;
+            *bottom = false;
+            rows[0].y = 0.3255;
+            rows.insert(
+                0,
+                FreeRow {
+                    name: "另一关".into(),
+                    progress: 0,
+                    y: 0.26,
+                },
+            );
+        }
+        assert!(matches!(r.pair(page.clone()), Ok(Step::Settled(_))));
+        assert_eq!(r.pair(page), Ok(Step::Enter("宅邸残迹".into(), 0.3255)));
+    }
+}
+
+#[test]
+fn two_distinct_places_with_same_title_take_six_battles_then_stop_on_map() {
+    let mut r = Replay(Plan::new(false).with_limit(Some(2)), 0);
+    r.pair(map(&["已完成", "甲", "乙"], 0.2)).unwrap();
+    assert_eq!(r.pair(list("已完成", Some(3))), Ok(Step::Close));
+    for place in ["甲", "乙"] {
+        let x = if place == "甲" { 0.25 } else { 0.4 };
+        let next = r.pair(map(&["已完成", "甲", "乙", "丙"], x)).unwrap();
+        assert!(matches!(next, Step::Open(ref n, ..) if n == place));
+        for before in 0..3 {
+            assert!(matches!(
+                r.pair(list(place, Some(before))),
+                Ok(Step::Enter(..))
+            ));
+            r.win();
+            assert!(matches!(
+                r.pair(list(place, Some(before + 1))),
+                Ok(Step::Settled(_))
+            ));
+        }
+        assert_eq!(r.pair(list(place, Some(3))), Ok(Step::Close));
+    }
+    assert!(matches!(r.pair(map(&["丙"], 0.2)), Ok(Step::Verified(_))));
+}
+
+#[test]
+fn two_quests_can_share_a_place_and_finish_via_bare_map() {
+    let mut r = Replay(Plan::new(false).with_limit(Some(2)), 0);
+    r.pair(map(&["甲"], 0.3)).unwrap();
+    r.pair(list("甲", Some(2))).unwrap();
+    r.win();
+    let mut page = list("甲", Some(3));
+    if let QuestPage::Detail { rows, .. } = &mut page {
+        rows.push(FreeRow {
+            name: "下一关".into(),
+            progress: 2,
+            y: 0.53,
+        });
+    }
+    assert!(matches!(r.pair(page.clone()), Ok(Step::Settled(_))));
+    assert_eq!(r.pair(page), Ok(Step::Enter("下一关".into(), 0.53)));
+    r.win();
+    r.pair(QuestPage::Reward { y: 0.9 }).unwrap();
+    assert!(matches!(r.pair(map(&["乙"], 0.4)), Ok(Step::Settled(_))));
+    assert_eq!(
+        r.pair(map(&["乙"], 0.4)),
+        Ok(Step::Verified("下一关".into()))
+    );
+}
+
+#[test]
+fn continuous_modes_do_not_substitute_another_row_mid_quest() {
+    for limit in [Some(2), None] {
+        let mut r = Replay(Plan::new(false).with_limit(limit), 0);
+        r.pair(map(&["甲"], 0.3)).unwrap();
+        r.pair(list("甲", Some(0))).unwrap();
+        r.win();
+        r.pair(list("甲", Some(1))).unwrap();
+        let mut page = list("甲", Some(0));
+        if let QuestPage::Detail { rows, .. } = &mut page {
+            rows[0].name = "相似关卡".into();
+        }
+        assert!(r.pair(page).is_err());
+    }
+}
+
+#[test]
+fn cannot_credit_two_matching_rows_or_change_target_on_unexpected_completion() {
+    let mut r = Replay::started();
+    r.win();
+    let mut ambiguous = list("甲", Some(1));
+    if let QuestPage::Detail { rows, .. } = &mut ambiguous {
+        rows.push(FreeRow {
+            name: rows[0].name.clone(),
+            progress: 3,
+            y: 0.53,
+        });
+    }
+    assert!(r.pair(ambiguous).is_err());
+    let mut r = Replay::started();
+    r.win();
+    r.pair(list("甲", Some(1))).unwrap();
+    assert!(r.pair(list("甲", Some(3))).is_err());
 }

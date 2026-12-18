@@ -227,17 +227,26 @@ pub(crate) fn start_automation(
     start_desktop_battle(&app, project_id, overrides, DesktopWorkflow::Battle)
 }
 
+#[derive(Clone, Copy, Debug, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum FreeQuestScope {
+    #[default]
+    One,
+    Two,
+    Chapter,
+}
+
 #[tauri::command]
 pub(crate) fn start_free_quest_automation(
     app: crate::ProfileApp,
     project_id: String,
-    single_quest: Option<bool>,
+    scope: Option<FreeQuestScope>,
 ) -> Result<(), String> {
     start_desktop_battle(
         &app,
         project_id,
         RunSettingsPatch::default(),
-        DesktopWorkflow::FreeQuest { single: single_quest.unwrap_or(true) },
+        DesktopWorkflow::FreeQuest(scope.unwrap_or_default()),
     )
 }
 
@@ -279,7 +288,7 @@ pub(crate) fn start_interlude_automation(
 
 pub(crate) enum DesktopWorkflow {
     Battle,
-    FreeQuest { single: bool },
+    FreeQuest(FreeQuestScope),
     RankUpQuest(RankUpQuestWorkflowConfig),
     Interlude(InterludeWorkflowConfig),
 }
@@ -350,8 +359,12 @@ fn prepare_battle_start(
     }
     match workflow {
         DesktopWorkflow::Battle => {}
-        DesktopWorkflow::FreeQuest { single } => {
-            config.single_free_quest = single;
+        DesktopWorkflow::FreeQuest(scope) => {
+            config.free_quest_limit = match scope {
+                FreeQuestScope::One => Some(1),
+                FreeQuestScope::Two => Some(2),
+                FreeQuestScope::Chapter => None,
+            };
             config.free_quest = true;
             config.ap_recovery_items.clear();
         }

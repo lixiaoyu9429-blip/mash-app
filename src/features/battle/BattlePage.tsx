@@ -7,7 +7,6 @@ import { useCallback, useState } from "react";
 import {
   Box,
   Button,
-  Checkbox,
   CheckboxCards,
   Flex,
   Text,
@@ -31,6 +30,7 @@ import type {
   BattleApRecoveryItem,
   RunSettingsPatch,
   BattleRepeatMode,
+  FreeQuestScope,
   GrandClass,
   GrandClassDefinition,
   Project,
@@ -158,7 +158,7 @@ export function BattlePage({
 }: BattlePageProps) {
   const running = isBattleRunActive(battleRunStatus);
   const [firstClear, setFirstClear] = useState(false);
-  const [singleQuest, setSingleQuest] = useState(true);
+  const [scope, setScope] = useState<FreeQuestScope>("one");
   const freeQuest = server === "CN" && firstClear;
   const [pendingStart, setPendingStart] = useState<BattleStartRequest | null>(null);
   const [stopAfterCurrentRun, setStopAfterCurrentRun] = useState<number | null>(null);
@@ -186,7 +186,7 @@ export function BattlePage({
     return true;
   };
 
-  const launch = (command: string, request: BattleStartRequest | { projectId: string; singleQuest: boolean }, maxRuns: number | null) => {
+  const launch = (command: string, request: BattleStartRequest | { projectId: string; scope: FreeQuestScope }, maxRuns: number | null) => {
     onAutomationStart?.(maxRuns);
     invoke(command, request).catch((err) => {
       onLogEntry?.(`启动失败: ${String(err)}`);
@@ -202,7 +202,7 @@ export function BattlePage({
   const handleStart = () => {
     if (!selectedProject || !validateGrandServants()) return;
     if (freeQuest) {
-      launch("start_free_quest_automation", { projectId: selectedProject.id, singleQuest }, null);
+      launch("start_free_quest_automation", { projectId: selectedProject.id, scope }, null);
       return;
     }
     // A project refresh or save response while the dialog is open must not
@@ -320,16 +320,18 @@ export function BattlePage({
         )}
         {freeQuest ? (
           <Box className="battle-panel">
-            <SectionHeading rail stacked english="FIRST CLEAR">开始前</SectionHeading>
-            <Text as="p" size="2">请打开章节大地图并关闭地点列表。将使用当前项目的助战、编队和战斗设置，逐段完成未首通的自由本。</Text>
-            <Text as="label" size="2">
-              <Flex align="center" gap="2">
-                <Checkbox checked={singleQuest} disabled={running}
-                  onCheckedChange={(checked) => setSingleQuest(checked === true)} />
-                仅验证首个自由本，首通并返回地图后停止
-              </Flex>
-            </Text>
-            <Text as="p" size="2" color="gray">取消勾选可连续首通当前地图。不会自动补充 AP 或申请好友。识别不确定时停止，请查看运行日志。</Text>
+            <SectionHeading rail stacked english="FIRST CLEAR">首通范围</SectionHeading>
+            <OptionCardRadioGroup
+              value={scope}
+              disabled={running}
+              onValueChange={(value) => setScope(value as FreeQuestScope)}
+              options={[
+                { value: "one", title: "仅首通一关", description: "首通后回图停止" },
+                { value: "two", title: "连续首通两关", description: "最多两关，最多六场" },
+                { value: "chapter", title: "当前章节", description: "继续扫描本章地图" },
+              ]}
+            />
+            <Text as="p" size="2" color="gray">请从章节大地图开始，先关闭地点列表。沿用当前队伍和助战，不补充 AP，不申请好友。识别不确定时停止并记录。</Text>
           </Box>
         ) : <>
         <Box className="battle-panel">

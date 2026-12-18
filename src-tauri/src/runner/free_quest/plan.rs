@@ -42,7 +42,7 @@ struct Exit {
 
 pub(super) struct Plan {
     ordinary: bool,
-    single: bool,
+    limit: Option<usize>,
     target: Option<(String, String)>,
     phase: Phase,
     chapter: Option<String>,
@@ -64,7 +64,7 @@ impl Plan {
     pub(super) fn new(ordinary: bool) -> Self {
         Self {
             ordinary,
-            single: false,
+            limit: None,
             target: None,
             phase: if ordinary { Phase::Plain } else { Phase::Map },
             chapter: None,
@@ -83,9 +83,22 @@ impl Plan {
         }
     }
 
-    pub(super) fn limit_to_first(mut self, single: bool) -> Self {
-        self.single = single;
+    pub(super) fn with_limit(mut self, limit: Option<usize>) -> Self {
+        self.limit = limit;
         self
+    }
+
+    // Count only quests that this run has actually finished, never completed
+    // rows merely seen on the map. Retain the final target until map verification.
+    fn record_progress(&mut self, name: &str, progress: u8) {
+        self.confirmed
+            .insert((self.place.clone(), name.to_owned()), progress);
+        if progress == 3 {
+            let count = self.confirmed.values().filter(|p| **p == 3).count();
+            if self.limit.is_none_or(|max| count < max) {
+                self.target = None;
+            }
+        }
     }
 
     // A single quest can require several independent battles. Keep the
@@ -271,7 +284,7 @@ impl Plan {
                     // Final reward and a stable map suffice. If the badge remains
                     // (another quest), inspect it again with the attempt ledger.
                     let (name, _) = self.pending.take().ok_or("缺少待确认的自由本")?;
-                    self.confirmed.insert((self.place.clone(), name.clone()), 3);
+                    self.record_progress(&name, 3);
                     self.transition(Map);
                     return Ok(Step::Settled(format!("「{name}」已领取奖励并返回地图")));
                 }
@@ -290,7 +303,7 @@ impl Plan {
             return Ok(Step::Verified(name.to_owned()));
         }
         if self.target.is_some() {
-            return Err("单关验证期间未确认首通，禁止切换地点".into());
+            return Err("当前关卡尚未确认首通，禁止切换地点".into());
         }
         if let Some(node) = nodes.iter().find(|n| !self.visited.contains(&n.name)) {
             if self.visited.len() >= 80 {
@@ -320,6 +333,10 @@ impl Plan {
             _ => return Err("请从已打开的章节大地图启动，并先关闭地点列表".into()),
         }
         self.waiting = 0;
+        let mut names = HashSet::new();
+        if rows.iter().any(|row| !names.insert(&row.name)) {
+            return Err("同一地点出现同名自由本，无法确认进度".into());
+        }
         // The game can restore a scrolled list after combat. Look for the exact
         // row first, otherwise seek the top and search with overlap.
         if let Some((name, before)) = &self.pending {
@@ -336,8 +353,7 @@ impl Plan {
                     "进度已推进"
                 };
                 let message = format!("已返回「{}」，「{name}」{note}", self.place);
-                self.confirmed
-                    .insert((self.place.clone(), name.clone()), row.progress);
+                self.record_progress(&row.name, row.progress);
                 self.pending = None;
                 self.list = ListScan::default();
                 return Ok(Step::Settled(message));
@@ -350,46 +366,55 @@ impl Plan {
             self.transition(Closing);
             return Ok(Step::Close);
         }
-        if self.list.start(top) {
-            if self.pending.is_none() {
-                if let Some(row) = rows.iter().find(|r| {
-                    r.progress < 3
-                        && self
-                            .target
-                            .as_ref()
-                            .is_none_or(|(place, name)| place == &self.place && name == &r.name)
-                }) {
-                    if row.name.is_empty() || !(0.23..0.75).contains(&row.y) {
-                        return Err("自由本名称或卡片位置异常".into());
-                    }
-                    if self
-                        .confirmed
-                        .get(&(self.place.clone(), row.name.clone()))
-                        .is_some_and(|progress| *progress != row.progress)
-                    {
-                        return Err("已确认的关卡进度发生变化，停止重入".into());
-                    }
-                    let key = (self.place.clone(), row.name.clone(), row.progress);
-                    if self.attempted.len() >= 240 || !self.attempted.insert(key) {
-                        return Err("重复的自由本进度或已达到出击上限".into());
-                    }
-                    if self.single && self.target.is_none() {
-                        self.target = Some((self.place.clone(), row.name.clone()));
-                    }
-                    self.pending = Some((row.name.clone(), row.progress));
-                    self.exit = Exit::default();
-                    self.battle_seen = false;
-                    self.transition(Departing);
-                    return Ok(Step::Enter(row.name.clone(), row.y));
+        let scanning = self.list.start(top);
+        if self.pending.is_none() {
+            // A verified, fully visible row can be re-entered at its NEW y,
+            // even when the game restores the middle of a scrolled list.
+            let candidate = if let Some((place, name)) = &self.target {
+                if place != &self.place {
+                    return Err("首通地点改变".into());
                 }
-            }
-            if bottom {
-                if self.pending.is_some() || self.target.is_some() {
-                    return Err("已返回地点，但未找到原自由本，无法确认进度".into());
+                rows.iter().find(|row| &row.name == name)
+            } else if scanning {
+                rows.iter().find(|row| row.progress < 3)
+            } else {
+                None
+            };
+            if let Some(row) = candidate {
+                if row.progress >= 3 {
+                    return Err("未确认出击的关卡进度发生变化".into());
                 }
-                self.transition(Closing);
-                return Ok(Step::Close);
+                if row.name.is_empty() || !(0.23..0.75).contains(&row.y) {
+                    return Err("自由本名称或卡片位置异常".into());
+                }
+                if self
+                    .confirmed
+                    .get(&(self.place.clone(), row.name.clone()))
+                    .is_some_and(|progress| *progress != row.progress)
+                {
+                    return Err("已确认的关卡进度发生变化，停止重入".into());
+                }
+                let key = (self.place.clone(), row.name.clone(), row.progress);
+                let budget = self.limit.map_or(240, |count| count * 3);
+                if self.attempted.len() >= budget || !self.attempted.insert(key) {
+                    return Err("重复的自由本进度或已达到出击上限".into());
+                }
+                if self.target.is_none() {
+                    self.target = Some((self.place.clone(), row.name.clone()));
+                }
+                self.pending = Some((row.name.clone(), row.progress));
+                self.exit = Exit::default();
+                self.battle_seen = false;
+                self.transition(Departing);
+                return Ok(Step::Enter(row.name.clone(), row.y));
             }
+        }
+        if scanning && bottom {
+            if self.pending.is_some() || self.target.is_some() {
+                return Err("已返回地点，但未找到原自由本，无法确认进度".into());
+            }
+            self.transition(Closing);
+            return Ok(Step::Close);
         }
         Ok(Step::Scroll(self.list.scroll(view)?))
     }

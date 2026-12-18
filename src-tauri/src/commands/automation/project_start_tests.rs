@@ -196,15 +196,24 @@ fn first_clear_does_not_persist_overrides_or_inherit_repeats_or_refills() {
     let path = dir.path().join("projects.json");
     write_projects_to_path(&path, std::slice::from_ref(&project)).unwrap();
     let before = std::fs::read(&path).unwrap();
-    let start = BattleStart::Desktop {
-        project_id: project.id.clone(),
-        overrides: RunSettingsPatch::default(),
-        workflow: DesktopWorkflow::FreeQuest { single: true },
-    };
-    let (config, _) = prepare_battle_start(dir.path(), start, Default::default()).unwrap();
-    assert!(config.free_quest && config.single_free_quest && !config.repeat_mission);
-    assert!(!config.auto_friend_request);
-    assert!(config.max_mission_runs.is_none() && config.ap_recovery_items.is_empty());
-    assert!(config.rank_up_quest.is_none() && config.interlude.is_none());
+    for (scope, expected) in [
+        (None, Some(1)),
+        (Some("one"), Some(1)),
+        (Some("two"), Some(2)),
+        (Some("chapter"), None),
+    ] {
+        let scope: Option<FreeQuestScope> = serde_json::from_value(json!(scope)).unwrap();
+        let start = BattleStart::Desktop {
+            project_id: project.id.clone(),
+            overrides: RunSettingsPatch::default(),
+            workflow: DesktopWorkflow::FreeQuest(scope.unwrap_or_default()),
+        };
+        let (config, _) = prepare_battle_start(dir.path(), start, Default::default()).unwrap();
+        assert!(config.free_quest && !config.repeat_mission && !config.auto_friend_request);
+        assert_eq!(config.free_quest_limit, expected);
+        assert!(config.max_mission_runs.is_none() && config.ap_recovery_items.is_empty());
+        assert!(config.rank_up_quest.is_none() && config.interlude.is_none());
+    }
+    assert!(serde_json::from_value::<FreeQuestScope>(json!("unknown")).is_err());
     assert_eq!(std::fs::read(path).unwrap(), before);
 }
