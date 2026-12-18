@@ -655,3 +655,96 @@ fn unlocked_node_needs_new_frames_and_never_overrides_a_chapter_mismatch() {
     assert!(reason.contains("期望「冬木」") && reason.contains("实际「冬木改」"));
     assert!(reason.contains("禁止跨章节操作"));
 }
+
+#[test]
+fn list_start_closes_once_reopens_only_the_original_and_uses_the_new_position() {
+    let mut r = Replay(Plan::new(false).with_limit(Some(1)), 0);
+    assert_eq!(
+        r.pair(list("乙", Some(1))),
+        Ok(Step::CheckStart("乙".into()))
+    );
+    assert_eq!(r.pair(list("乙", Some(1))), Ok(Step::Wait));
+    assert_eq!(
+        r.pair(map(&["甲", "乙"], 0.3)),
+        Ok(Step::Open("乙".into(), 0.4, 0.45))
+    );
+    let mut reopened = list("乙", Some(1));
+    if let QuestPage::Detail { rows, .. } = &mut reopened {
+        rows[0].y = 0.52;
+        rows.insert(
+            0,
+            FreeRow {
+                name: "另一关".into(),
+                progress: 0,
+                y: 0.26,
+            },
+        );
+    }
+    assert_eq!(r.pair(reopened), Ok(Step::Enter("宅邸残迹".into(), 0.52)));
+    r.win();
+    let Step::Settled(_, resume) = r.pair(list("乙", Some(2))).unwrap() else {
+        panic!()
+    };
+    assert_eq!(r.0.resume(resume), Ok(Step::Enter("宅邸残迹".into(), 0.26)));
+    r.win();
+    let Step::Settled(_, resume) = r.pair(list("乙", Some(3))).unwrap() else {
+        panic!()
+    };
+    assert_eq!(r.0.resume(resume), Ok(Step::Close));
+    assert_eq!(
+        r.pair(map(&["甲"], 0.3)),
+        Ok(Step::Verified("宅邸残迹".into()))
+    );
+}
+
+#[test]
+fn list_start_rejects_wrong_chapter_missing_or_duplicate_original_and_changed_rows() {
+    let mut wrong = map(&["乙"], 0.3);
+    if let QuestPage::Map { chapter, .. } = &mut wrong {
+        *chapter = "另一个章节".into();
+    }
+    for bad_map in [wrong, map(&["甲"], 0.3), map(&["乙", "乙"], 0.3)] {
+        let mut r = Replay(Plan::new(false), 0);
+        assert!(matches!(
+            r.pair(list("乙", Some(1))),
+            Ok(Step::CheckStart(_))
+        ));
+        assert!(r.pair(bad_map).is_err());
+    }
+    let mut wrong_row = list("乙", Some(1));
+    if let QuestPage::Detail { rows, .. } = &mut wrong_row {
+        rows[0].name = "另一关".into();
+    }
+    for bad_list in [
+        wrong_row,
+        list("甲", Some(1)),
+        list("乙", Some(0)),
+        list("乙", Some(2)),
+        list("乙", Some(3)),
+    ] {
+        let mut r = Replay(Plan::new(false), 0);
+        r.pair(list("乙", Some(1))).unwrap();
+        r.pair(map(&["乙"], 0.3)).unwrap();
+        assert!(r.pair(bad_list).is_err());
+    }
+}
+
+#[test]
+fn initial_list_requires_a_unique_unfinished_row_and_cannot_hijack_a_map_scan() {
+    let mut duplicate = list("乙", Some(1));
+    if let QuestPage::Detail { rows, .. } = &mut duplicate {
+        rows.push(rows[0].clone());
+    }
+    for bad in [
+        duplicate,
+        list("乙", None),
+        list("乙", Some(3)),
+        list("", Some(0)),
+    ] {
+        let mut r = Replay(Plan::new(false), 0);
+        assert!(r.pair(bad).is_err());
+    }
+    let mut r = Replay(Plan::new(false), 0);
+    assert!(matches!(r.pair(map(&[], 0.3)), Ok(Step::Scroll(_))));
+    assert!(r.pair(list("乙", Some(1))).is_err());
+}

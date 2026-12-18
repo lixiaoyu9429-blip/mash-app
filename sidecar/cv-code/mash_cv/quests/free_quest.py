@@ -237,13 +237,35 @@ def _recheck_ordeal_three(ocr, img, sub):
     return title
 
 
+def _verify_white_subtitle(ocr, img):
+    # A location label can overlap the italic subtitle. Only retry this
+    # strip when the independent Chinese heading has already matched.
+    if ocr is None:
+        return False
+    white = cv2.inRange(img[70:126, 1580:1915], (185, 185, 185), (255, 255, 255))
+    padded = cv2.copyMakeBorder(white, 32, 32, 32, 32, cv2.BORDER_CONSTANT)
+    data = _ocr_region(ocr, cv2.cvtColor(padded, cv2.COLOR_GRAY2BGR), FULL)
+    if data.get("error"):
+        return False
+    tokens = sorted((Word.read(f) for f in data["fragments"]), key=lambda t: t.x)
+    return (all(t.score >= .86 for t in tokens)
+            and "".join(t.text for t in tokens) == "ordealcalliii")
+
+
 def _classify(img, words, *, ocr=None):
     nav = _one([t for t in words if t.text in ("关闭", "返回") and .046 < t.x < .121
                 and .023 < t.y < .087], "缺少地图导航")
     if not any(t.text == "菜单" and t.x > .87 and .86 < t.y < .96 and t.score >= .86 for t in words):
         raise Uncertain("未确认地图菜单")
     chapter, sub = _chapter_lines(words)
-    if len(chapter) < 2 or not CHAPTER.search(chapter + sub) or NON_FREE.search(chapter + sub):
+    if len(chapter) < 2 or NON_FREE.search(chapter + sub):
+        raise Uncertain("未确认常驻章节标题")
+    if chapter == "新灵长后继战原型肇始" and not sub.endswith("ordealcalliii"):
+        if (re.search(r"ordealcall(?:[ivx]+|[0-9]+)$", sub)
+                or (CHAPTER.search(sub) and "ordealcall" not in sub)
+                or not _verify_white_subtitle(ocr, img)):
+            raise Uncertain("无法确认原型肇始的章节编号，等待地图标题清晰")
+    elif not CHAPTER.search(chapter + sub):
         raise Uncertain("未确认常驻章节标题")
     if chapter == "新灵长后继战原型擘始":
         chapter = _recheck_ordeal_three(ocr, img, sub)

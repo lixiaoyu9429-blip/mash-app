@@ -12,6 +12,7 @@ pub(super) enum Step {
     Enter(String, f64),
     Scroll(Drag),
     Close,
+    CheckStart(String),
     Reward(f64),
     EndRepeat,
     Settled(String, Resume),
@@ -35,6 +36,7 @@ enum Phase {
     // Ordinary CN battle: watch for a non-repeat settlement exit only.
     Plain,
     Map,
+    CheckingStart,
     Opening,
     List,
     Closing,
@@ -135,10 +137,12 @@ impl Plan {
             _ => 12,
         };
         if self.waiting >= limit {
-            return Err(format!(
-                "{:?} 等待超时，{}（{}）",
-                self.phase, reason, self.place
-            ));
+            let location = if self.place.is_empty() {
+                String::new()
+            } else {
+                format!("（{}）", self.place)
+            };
+            return Err(format!("{:?} 等待超时，{reason}{location}", self.phase));
         }
         Ok(Step::Wait)
     }
@@ -166,7 +170,9 @@ impl Plan {
             return Ok(Step::Delegate);
         }
         match (self.phase, screen) {
-            (Map | Opening | Closing | List | Returning, Unknown) => Ok(Step::Inspect),
+            (Map | CheckingStart | Opening | Closing | List | Returning, Unknown) => {
+                Ok(Step::Inspect)
+            }
             (Departing, Unknown) => self.wait("未进入助战页"),
             (Departing, SupportSelect) => {
                 self.transition(InQuest);
@@ -251,6 +257,7 @@ impl Plan {
         if chapter.is_empty() {
             return Err("章节标题为空，禁止跨章节操作".into());
         }
+        let starting = self.chapter.is_none() && self.phase == Phase::Map;
         let expected = self.chapter.get_or_insert_with(|| chapter.clone());
         if expected != chapter {
             return Err(format!(
@@ -267,13 +274,42 @@ impl Plan {
                 rows,
                 ..
             } => {
-                if self.place.is_empty() || place != self.place {
+                if starting {
+                    return self.start_from_list(place, &rows);
+                }
+                if self.place.is_empty() {
+                    return Err("地图扫描时意外出现地点列表，停止操作".into());
+                }
+                if place != self.place {
                     return Err(format!("地点不符，期望「{}」，实际「{place}」", self.place));
                 }
                 self.detail(view, top, bottom, rows)
             }
             _ => unreachable!(),
         }
+    }
+
+    // An already open list provides an identity only. Never use its tap
+    // coordinates or credit a battle before re-opening it from the map.
+    fn start_from_list(&mut self, place: String, rows: &[FreeRow]) -> Result<Step, String> {
+        let mut names = HashSet::new();
+        if place.is_empty()
+            || rows
+                .iter()
+                .any(|r| r.name.is_empty() || !names.insert(&r.name))
+        {
+            return Err("启动时无法唯一确认地点和关卡名".into());
+        }
+        let row = rows
+            .iter()
+            .find(|r| r.progress < 3)
+            .ok_or("当前列表未看到可核对的未首通自由本，请返回章节大地图启动")?;
+        let key = (place.clone(), row.name.clone());
+        self.confirmed.insert(key.clone(), row.progress);
+        self.target = Some(key);
+        self.place = place.clone();
+        self.transition(Phase::CheckingStart);
+        Ok(Step::CheckStart(place))
     }
 
     fn open(&mut self, node: &MapNode) -> Result<Step, String> {
@@ -293,6 +329,19 @@ impl Plan {
     fn map(&mut self, view: String, nodes: Vec<MapNode>) -> Result<Step, String> {
         use Phase::*;
         match self.phase {
+            CheckingStart => {
+                let mut same = nodes.iter().filter(|node| node.name == self.place);
+                let node = same.next().ok_or_else(|| {
+                    format!(
+                        "回到地图后未找到带数字提示的原地点「{}」，停止操作",
+                        self.place
+                    )
+                })?;
+                if same.next().is_some() {
+                    return Err(format!("地图上有多个「{}」，无法确认原地点", self.place));
+                }
+                return self.open(node);
+            }
             Opening => return self.wait("点击地点后未见对应列表"),
             Closing => {
                 self.visited.insert(std::mem::take(&mut self.place));
@@ -350,13 +399,13 @@ impl Plan {
     ) -> Result<Step, String> {
         use Phase::*;
         match self.phase {
-            Closing => return self.wait("关闭地点后没有返回地图"),
+            Closing | CheckingStart => return self.wait("关闭地点后没有返回地图"),
             Opening | Returning => {
                 self.list = ListScan::default();
                 self.transition(List);
             }
             List => {}
-            _ => return Err("请从已打开的章节大地图启动，并先关闭地点列表".into()),
+            _ => return Err("在非预期阶段看到地点列表，停止操作".into()),
         }
         self.waiting = 0;
         let mut names = HashSet::new();

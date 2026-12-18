@@ -98,6 +98,13 @@ impl Runner {
                 self.emit(tag, &format!("进入未首通自由本「{name}」"));
                 self.tap_at(tag, Point::new(0.715, y));
             }
+            Step::CheckStart(place) => {
+                self.emit(
+                    tag,
+                    &format!("从「{place}」列表启动，先关闭列表并在地图核对原地点"),
+                );
+                self.tap_at(tag, Point::new(0.082, 0.057));
+            }
             Step::Close => {
                 self.emit(tag, "地点检查完毕，关闭列表并核对地图");
                 self.tap_at(tag, Point::new(0.082, 0.057));

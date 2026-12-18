@@ -331,7 +331,7 @@ export function BattlePage({
                 { value: "chapter", title: "当前章节", description: "继续扫描本章地图" },
               ]}
             />
-            <Text as="p" size="2" color="gray">请从章节大地图开始，先关闭地点列表。沿用当前队伍和助战，不补充 AP，不申请好友。识别不确定时停止并记录。</Text>
+            <Text as="p" size="2" color="gray">可从章节大地图或地点列表启动。列表启动时会先回图，再重开同名地点核对首个可见的未首通自由本。沿用当前队伍和助战，不补充 AP，不申请好友。识别不确定时停止并记录。</Text>
           </Box>
         ) : <>
         <Box className="battle-panel">
