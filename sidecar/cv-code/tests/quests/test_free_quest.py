@@ -43,6 +43,22 @@ def cn(cv_session):
     return cv_session
 
 
+@pytest.mark.parametrize("title,subtitle,rank", [
+    ("ordealcall", "ordealcall", "山人理奠基盘山"),
+    ("ordealcall", "", ""),
+    ("ordeal", "ordealcall", ""),
+    ("新灵长后继战原型肇始", "ordealcalliii", "人理奠基盘"),
+])
+def test_ordeal_selector_counters_are_not_locations(title, subtitle, rank):
+    # Reproduce the selector's normalized OCR layout without account data.
+    words = [word("返回", .084, .056), word("菜单", .92, .91),
+             word(title, .904, .045), word(subtitle, .91, .102), word(rank, .071, .158),
+             word("ordealcalliii", .614, .175), word("新灵长后继战", .676, .231),
+             word("-完成-", .879, .35), word("宇宙开发都市", .276, .671)]
+    with pytest.raises(fq.Uncertain, match="章节选择页"):
+        fq._classify(np.zeros((1080, 1920, 3), np.uint8), words)
+
+
 def test_ordeal_three_overlay_needs_exact_recheck_of_title_and_number(monkeypatch):
     frame = np.zeros((1080, 1920, 3), np.uint8)
     words = [word("返回", .08, .05), word("菜单", .92, .91),
@@ -172,6 +188,22 @@ def test_named_badges_keep_identity_when_map_moves_and_ignore_hud():
         assert [n["name"] for n in fq._nodes(frame, words)] == labels
         with pytest.raises(fq.Uncertain):
             fq._nodes(frame, words[:-1])
+
+
+def test_crater_above_level_hud_keeps_one_place_and_rejects_ambiguity():
+    frame = np.zeros((1080, 1920, 3), np.uint8)
+    cv2.circle(frame, (533, 684), 30, (0, 95, 245), -1)
+    cv2.putText(frame, "1", (520, 700), cv2.FONT_HERSHEY_SIMPLEX, 1.4, (255, 255, 255), 4)
+    label = word("环形山中心区", .236, .773)
+    level = word("等级121/180", .23, .871)
+    assert [n["name"] for n in fq._nodes(frame, [label, level])] == [label.text]
+    for words in ([level], [label, level, word("地点乙", .23, .85)],
+                  [label, replace(level, text="等级观测站")],
+                  [replace(label, score=.64), level]):
+        with pytest.raises(fq.Uncertain):
+            fq._nodes(frame, words)
+    assert not fq._level_hud(replace(level, x=.75))
+    assert not fq._level_hud(replace(level, y=.48))
 
 
 def test_badge_above_weekly_widget_keeps_only_unambiguous_place():

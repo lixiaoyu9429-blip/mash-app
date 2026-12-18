@@ -77,6 +77,13 @@ def _weekly_hud(word):
             and re.fullmatch(r"周常任务|完成\d+/\d+|剩余\d+[天日小时分]", word.text))
 
 
+def _level_hud(word):
+    # The Master level can sit directly below a valid label after a drag.
+    # Only exclude the exact counter inside its fixed bottom-left strip.
+    return (.17 < word.x < .29 and .85 < word.y < .89
+            and re.fullmatch(r"等级\d{1,3}/\d{1,3}", word.text))
+
+
 def _place_name(name):
     # The new badge and the location panel can use different glyphs for 别.
     return "特别航路" if name == "特別航路" else name
@@ -105,7 +112,7 @@ def _nodes(img, words):
         # A permanent label is more stable under camera motion than the icon.
         labels = [t for t in words if abs(t.x - (bx - .034)) < .042
                   and .112 < t.y - by < .242 and t.text not in ("上一次", "上次执行")
-                  and not _weekly_hud(t)
+                  and not _weekly_hud(t) and not _level_hud(t)
                   and re.search(r"[\u4e00-\u9fffA-Za-z]", t.text)]
         if any(NON_FREE.search(t.text) for t in labels):
             continue
@@ -282,6 +289,12 @@ def _classify(img, words, *, ocr=None):
     if not any(t.text == "菜单" and t.x > .87 and .86 < t.y < .96 and t.score >= .86 for t in words):
         raise Uncertain("未确认地图菜单")
     chapter, sub = _chapter_lines(words)
+    # The Ordeal Call selector has the same back/menu controls, but repeats
+    # the English heading above chapter banners. Its counters are not places.
+    if ("ordealcall" in chapter or
+            ("ordealcall" in sub and not re.search(r"[\u4e00-\u9fff]", chapter)) or
+            any(t.x < .17 and .12 < t.y < .21 and "人理奠基盘" in t.text for t in words)):
+        raise Uncertain("未确认奏章地图，请从章节选择页进入具体章节大地图")
     if len(chapter) < 2 or NON_FREE.search(chapter + sub):
         raise Uncertain("未确认常驻章节标题")
     if chapter == "新灵长后继战原型肇始" and not sub.endswith("ordealcalliii"):
