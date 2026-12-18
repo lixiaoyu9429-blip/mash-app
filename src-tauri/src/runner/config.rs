@@ -190,6 +190,8 @@ pub struct RunConfig {
     #[serde(skip)]
     pub free_quest_limit: Option<usize>,
     #[serde(skip)]
+    pub map_survey: bool,
+    #[serde(skip)]
     pub rank_up_quest: Option<RankUpQuestWorkflowConfig>,
     #[serde(skip)]
     pub interlude: Option<InterludeWorkflowConfig>,
@@ -389,6 +391,7 @@ impl RunConfig {
             project_id: project.id.clone(),
             free_quest: false,
             free_quest_limit: None,
+            map_survey: false,
             rank_up_quest: None,
             interlude: None,
             mystic_code_id: project.mystic_code_id,

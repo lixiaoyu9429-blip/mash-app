@@ -45,7 +45,7 @@ export type OwnedGrandSlotChange =
   | { type: "mode"; enabled: boolean }
   | { type: "bondCraftEssence" | "grandCraftEssence"; craftEssenceId: number | null };
 
-export type FreeQuestScope = "one" | "two" | "chapter";
+export type FreeQuestScope = "one" | "two" | "chapter" | "survey";
 export type BattleRepeatMode = "single" | "infinite" | "count";
 
 export type SupportSkillLevelMins = [

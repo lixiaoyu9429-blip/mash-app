@@ -748,3 +748,124 @@ fn initial_list_requires_a_unique_unfinished_row_and_cannot_hijack_a_map_scan() 
     assert!(matches!(r.pair(map(&[], 0.3)), Ok(Step::Scroll(_))));
     assert!(r.pair(list("乙", Some(1))).is_err());
 }
+
+fn grid_page(x: usize, y: usize, names: &[&str]) -> QuestPage {
+    let mut page = map(names, 0.35);
+    if let QuestPage::Map { view, .. } = &mut page {
+        *view = format!("{:04x}", y * 50 + x).repeat(32);
+    }
+    page
+}
+
+#[test]
+fn survey_covers_every_cell_from_any_start_without_opening_a_badge() {
+    use Drag::*;
+    for width in 1..=5 {
+        for height in 1..=4 {
+            if width == 1 && height == 1 {
+                continue;
+            }
+            for start in 0..(width * height) {
+                let mut r = Replay(Plan::survey(), 0);
+                let (mut x, mut y) = (start % width, start / width);
+                let mut seen = std::collections::HashSet::new();
+                let mut dropped = false;
+                loop {
+                    seen.insert((x, y));
+                    let names: &[&str] = if x + 1 == width && y + 1 == height {
+                        &["远处"]
+                    } else {
+                        &["重复"]
+                    };
+                    match r.pair(grid_page(x, y, names)).unwrap() {
+                        Step::Scroll(dir) => {
+                            // A missed first gesture in the interior is not an edge.
+                            if !dropped
+                                && (dir == Right && x + 1 < width || dir == Down && y + 1 < height)
+                            {
+                                dropped = true;
+                                continue;
+                            }
+                            match dir {
+                                Left => x = x.saturating_sub(1),
+                                Right => x = (x + 1).min(width - 1),
+                                Up => y = y.saturating_sub(1),
+                                Down => y = (y + 1).min(height - 1),
+                                _ => panic!("list gesture in map survey"),
+                            }
+                        }
+                        Step::Finish => break,
+                        step => panic!("unexpected action {step:?}"),
+                    }
+                }
+                assert_eq!(seen.len(), width * height);
+                assert!(r.0.finish_message().contains("远处"));
+                assert_eq!(r.0.finish_message().matches("重复").count(), 1);
+            }
+        }
+    }
+}
+
+#[test]
+fn survey_refuses_a_static_map_or_a_non_map_without_tapping() {
+    let mut r = Replay(Plan::survey(), 0);
+    for dir in [Drag::Left, Drag::Up, Drag::Right, Drag::Down] {
+        let mut probes = Vec::new();
+        for _ in 0..2 {
+            assert_eq!(r.pair(map(&[], 0.4)), Ok(Step::Scroll(dir)));
+            probes.push(dir.gesture(r.0.retry_drag()));
+        }
+        assert_ne!(probes[0], probes[1]);
+    }
+    assert!(r
+        .pair(map(&[], 0.4))
+        .unwrap_err()
+        .contains("未确认地图移动"));
+    for other in [list("甲", Some(2)), QuestPage::Reward { y: 0.9 }] {
+        let mut r = Replay(Plan::survey(), 0);
+        assert!(r.pair(other).is_err());
+    }
+    for other in [
+        SupportSelect,
+        Battle,
+        APRecovery,
+        BattleResultLoot,
+        BattleResultContinue,
+    ] {
+        assert!(Plan::survey().route(other).is_err());
+    }
+    let mut r = Replay(Plan::survey(), 0);
+    r.pair(map(&[], 0.4)).unwrap();
+    let mut next = grid_page(1, 0, &["乙"]);
+    if let QuestPage::Map { chapter, .. } = &mut next {
+        *chapter = "另一章".into();
+    }
+    assert!(r.pair(next).unwrap_err().contains("禁止跨章节"));
+}
+
+#[test]
+fn chapter_pans_beyond_the_starting_view_and_rechecks_places_after_unlock() {
+    let mut r = Replay(Plan::new(false), 0);
+    assert_eq!(r.pair(grid_page(1, 0, &[])), Ok(Step::Scroll(Drag::Left)));
+    assert!(matches!(
+        r.pair(grid_page(0, 0, &["甲"])),
+        Ok(Step::Open(..))
+    ));
+    assert_eq!(r.pair(list("甲", None)), Ok(Step::Close));
+    assert_eq!(
+        r.pair(grid_page(0, 0, &["甲"])),
+        Ok(Step::Scroll(Drag::Left))
+    );
+    assert!(matches!(r.pair(grid_page(0,0,&["甲","乙"])),Ok(Step::Open(name,..)) if name=="乙"));
+    assert!(matches!(r.pair(list("乙", Some(2))), Ok(Step::Enter(..))));
+    r.win();
+    let Ok(Step::Settled(_, resume)) = r.pair(list("乙", Some(3))) else {
+        panic!()
+    };
+    assert_eq!(r.0.resume(resume), Ok(Step::Close));
+    assert!(matches!(r.pair(grid_page(0,0,&["甲","乙"])),Ok(Step::Open(name,..)) if name=="甲"));
+    assert_eq!(
+        r.pair(list("甲", Some(0))),
+        Ok(Step::Enter("宅邸残迹".into(), 0.26))
+    );
+}

@@ -611,6 +611,12 @@
   gap: var(--mash-space-20);
 }
 
+.option-card-radio-group.battle-free-quest-scopes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--mash-space-12);
+}
+
 .option-card-radio-item,
 .battle-recovery-card {
   position: relative;

@@ -201,6 +201,7 @@ fn first_clear_does_not_persist_overrides_or_inherit_repeats_or_refills() {
         (Some("one"), Some(1)),
         (Some("two"), Some(2)),
         (Some("chapter"), None),
+        (Some("survey"), None),
     ] {
         let scope: Option<FreeQuestScope> = serde_json::from_value(json!(scope)).unwrap();
         let start = BattleStart::Desktop {
@@ -211,6 +212,10 @@ fn first_clear_does_not_persist_overrides_or_inherit_repeats_or_refills() {
         let (config, _) = prepare_battle_start(dir.path(), start, Default::default()).unwrap();
         assert!(config.free_quest && !config.repeat_mission && !config.auto_friend_request);
         assert_eq!(config.free_quest_limit, expected);
+        assert_eq!(
+            config.map_survey,
+            matches!(scope, Some(FreeQuestScope::Survey))
+        );
         assert!(config.max_mission_runs.is_none() && config.ap_recovery_items.is_empty());
         assert!(config.rank_up_quest.is_none() && config.interlude.is_none());
     }

@@ -223,6 +223,19 @@ describe("BattlePage", () => {
     expect(screen.getByRole("radio", { name: "当前章节" })).toBeDisabled();
   });
 
+  it.each(["light", "dark"] as const)("keeps a survey separate from combat (%s)", async (appearance) => {
+    const user = userEvent.setup();
+    renderBattlePage(PROJECT, undefined, null, appearance, [], "CN");
+    await user.click(screen.getByRole("radio", { name: /自由本首通/ }));
+    await user.click(screen.getByRole("radio", { name: "仅扫描地图" }));
+    expect(screen.getByText(/不打开列表、不出击/)).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "当前章节" })).not.toBeChecked();
+    await user.click(screen.getByRole("button", { name: "开始任务" }));
+    expect(invoke).toHaveBeenLastCalledWith("start_free_quest_automation", {
+      projectId: PROJECT.id, scope: "survey",
+    });
+  });
+
   it("requires explicit chapter scope for a sweep", async () => {
     const user = userEvent.setup();
     renderBattlePage(PROJECT, undefined, null, "light", [], "CN");

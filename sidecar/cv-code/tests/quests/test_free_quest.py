@@ -119,6 +119,38 @@ def test_map_label_over_subtitle_requires_heading_words_and_three_distinct_stems
             fq._classify(frame, duplicates, ocr=object())
 
 
+def test_background_digit_requires_exact_white_letters_and_no_clear_conflict(monkeypatch):
+    frame = np.full((1080, 1920, 3), (110, 175, 220), np.uint8)
+    frame[90:105, 1750:1780] = 230
+    for x in (1869, 1879, 1888):
+        for y in range(22):
+            frame[90+y, x-y//6:x-y//6+4] = 255
+    words = [word("返回", .08, .05), word("菜单", .92, .91),
+             word("新灵长后继战原型肇始", .84, .04), word("马里昂酒店ordealcall", .86, .09)]
+
+    def fragment(text, score, x=.1):
+        return dict(text=text, ocrConfidence=score, region=dict(x=x, y=.3, w=.15, h=.4))
+
+    def read(_, crop, region):
+        if len(np.unique(crop)) <= 2:
+            assert set(np.unique(crop)) == {0, 255}
+            return dict(fragments=clean)
+        return dict(fragments=[fragment("Ordeal", .999), fragment("Call", .999, .6),
+                               fragment("5", digit_score, .85)])
+
+    monkeypatch.setattr(fq, "_ocr_region", read)
+    digit_score = .519
+    clean = [fragment("Ordeal Call", .972)]
+    assert fq._classify(frame, words, ocr=object())["kind"] == "map"
+    digit_score = .96
+    with pytest.raises(fq.Uncertain):
+        fq._classify(frame, words, ocr=object())
+    digit_score = .519
+    for clean in [[], [fragment("Ordeal Call", .75)], [fragment("Ordeal Call 5", .97)]]:
+        with pytest.raises(fq.Uncertain):
+            fq._classify(frame, words, ocr=object())
+
+
 def test_unlocked_place_uses_same_name_on_both_pages():
     frame = np.zeros((1080, 1920, 3), np.uint8)
     cv2.circle(frame, (1325, 410), 30, (0, 95, 245), -1)

@@ -11,6 +11,10 @@ mod tests;
 pub(super) struct Chapter(Plan);
 
 impl Chapter {
+    pub(super) fn survey() -> Self {
+        Self(Plan::survey())
+    }
+
     pub(super) fn new(ordinary: bool, limit: Option<usize>) -> Self {
         Self(Plan::new(ordinary).with_limit(limit))
     }
@@ -79,7 +83,7 @@ impl Runner {
                     .finish_after_settlement(self.should_stop_after_current());
             }
             Step::Finish => {
-                self.emit(tag, "本轮地图扫描已结束，未再发现可确认的首通目标");
+                self.emit(tag, &self.chapter.as_ref().unwrap().0.finish_message());
                 self.run
                     .finish_after_settlement(self.should_stop_after_current());
             }
@@ -116,8 +120,28 @@ impl Runner {
                 self.tap_at(tag, Point::new(0.082, 0.057));
             }
             Step::Scroll(drag) => {
-                self.emit_debug(tag, &format!("继续扫描 {drag:?}"));
-                let (x, y, tx, ty) = drag.gesture();
+                use scan::Drag::*;
+                let plan = &self.chapter.as_ref().unwrap().0;
+                let retry = plan.retry_drag();
+                let direction = match drag {
+                    Left => "左",
+                    Right => "右",
+                    Up => "上",
+                    Down => "下",
+                    ListTop | ListNext => "",
+                };
+                if !direction.is_empty() {
+                    let action = if retry {
+                        "换位置再次探边"
+                    } else {
+                        "移动视野"
+                    };
+                    self.emit(
+                        tag,
+                        &format!("{}，向{direction}{action}", plan.scan_status()),
+                    );
+                }
+                let (x, y, tx, ty) = drag.gesture(retry);
                 self.swipe_with_settle_at(tag, Point::new(x, y), Point::new(tx, ty), 520, 300);
             }
         }

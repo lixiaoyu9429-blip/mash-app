@@ -234,6 +234,7 @@ pub(crate) enum FreeQuestScope {
     One,
     Two,
     Chapter,
+    Survey,
 }
 
 #[tauri::command]
@@ -363,9 +364,10 @@ fn prepare_battle_start(
             config.free_quest_limit = match scope {
                 FreeQuestScope::One => Some(1),
                 FreeQuestScope::Two => Some(2),
-                FreeQuestScope::Chapter => None,
+                FreeQuestScope::Chapter | FreeQuestScope::Survey => None,
             };
             config.free_quest = true;
+            config.map_survey = matches!(scope, FreeQuestScope::Survey);
             config.ap_recovery_items.clear();
         }
         DesktopWorkflow::RankUpQuest(rank) => config.rank_up_quest = Some(rank),
@@ -460,7 +462,9 @@ pub(crate) fn start_battle(app: &crate::ProfileApp, start: BattleStart) -> Resul
             .find(|code| code.id == id)
             .map(|code| code.name)
     });
-    let task_name = if config.free_quest {
+    let task_name = if config.map_survey {
+        format!("仅扫描地图 · {}", project.name)
+    } else if config.free_quest {
         format!("自由本首通 · {}", project.name)
     } else {
         battle_notification::task_name(

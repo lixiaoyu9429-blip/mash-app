@@ -1,7 +1,7 @@
 //! Per-run navigation. Only the engine issues input; this module is replayable.
 use super::scan::{stable, Drag, ListScan, Sweep};
 use crate::screen::{FreeRow, MapNode, QuestFrame, QuestPage, Screen};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::time::{Duration, Instant};
 
 const RETURN_TIMEOUT: Duration = Duration::from_secs(60);
@@ -65,6 +65,9 @@ pub(super) struct Plan {
     chapter: Option<String>,
     place: String,
     visited: HashSet<String>,
+    recheck: HashSet<String>,
+    // Survey stores label identities only, never off-screen tap coordinates.
+    survey: Option<BTreeSet<String>>,
     attempted: HashSet<(String, String, u8)>,
     confirmed: std::collections::HashMap<(String, String), u8>,
     pending: Option<(String, u8)>,
@@ -87,6 +90,8 @@ impl Plan {
             chapter: None,
             place: String::new(),
             visited: HashSet::new(),
+            recheck: HashSet::new(),
+            survey: None,
             attempted: HashSet::new(),
             confirmed: Default::default(),
             pending: None,
@@ -100,6 +105,43 @@ impl Plan {
         }
     }
 
+    pub(super) fn survey() -> Self {
+        Self {
+            survey: Some(BTreeSet::new()),
+            ..Self::new(false)
+        }
+    }
+
+    pub(super) fn scan_status(&self) -> String {
+        match &self.survey {
+            Some(labels) => format!(
+                "{}，已发现 {} 个带数字标记的地点",
+                self.sweep.status(),
+                labels.len()
+            ),
+            None => self.sweep.status(),
+        }
+    }
+
+    pub(super) fn finish_message(&self) -> String {
+        let status = self.scan_status();
+        if let Some(labels) = &self.survey {
+            let names = labels.iter().cloned().collect::<Vec<_>>().join("、");
+            let detail = if names.is_empty() {
+                "未发现数字标记"
+            } else {
+                &names
+            };
+            format!("地图扫描结束，{status}。{detail}。未打开地点或核实关卡类型")
+        } else {
+            format!("本轮地图扫描结束，{status}，未再发现可确认的首通目标")
+        }
+    }
+
+    pub(super) fn retry_drag(&self) -> bool {
+        self.sweep.retry()
+    }
+
     pub(super) fn with_limit(mut self, limit: Option<usize>) -> Self {
         self.limit = limit;
         self
@@ -111,6 +153,10 @@ impl Plan {
         self.confirmed
             .insert((self.place.clone(), name.to_owned()), progress);
         if progress == 3 {
+            // A clear can unlock a new card at a previously checked place.
+            // Keep the attempt ledger and confirmed progress across passes.
+            self.recheck.clone_from(&self.visited);
+            self.sweep.recentered();
             let count = self.confirmed.values().filter(|p| **p == 3).count();
             if self.limit.is_none_or(|max| count < max) {
                 self.target = None;
@@ -274,6 +320,9 @@ impl Plan {
             return self.wait("等待两帧一致的识别结果");
         }
         self.previous = None;
+        if self.survey.is_some() && !matches!(frame.page, Map { .. }) {
+            return Err("仅扫描地图需要从章节大地图启动，请先关闭地点列表或弹窗".into());
+        }
         if let Reward { y } = frame.page {
             if self.phase != Phase::Returning || !self.exit.saw_loot || !(0.85..0.98).contains(&y) {
                 return Err("非结算阶段或异常奖励按钮".into());
@@ -386,6 +435,7 @@ impl Plan {
             }
             Opening => return self.wait("点击地点后未见对应列表"),
             Closing => {
+                self.recheck.remove(&self.place);
                 self.visited.insert(std::mem::take(&mut self.place));
                 self.transition(Map);
             }
@@ -422,10 +472,17 @@ impl Plan {
         if self.target.is_some() {
             return Err("当前关卡尚未确认首通，禁止切换地点".into());
         }
-        if let Some(node) = nodes.iter().find(|n| !self.visited.contains(&n.name)) {
+        if let Some(labels) = &mut self.survey {
+            labels.extend(nodes.iter().map(|node| node.name.clone()));
+            if labels.len() > 80 {
+                return Err("地图标记数量异常，扫描已停止".into());
+            }
+        } else if let Some(node) = nodes.iter().find(|n| !self.visited.contains(&n.name)) {
             if self.visited.len() >= 80 {
                 return Err("地图地点数达到安全上限".into());
             }
+            return self.open(node);
+        } else if let Some(node) = nodes.iter().find(|n| self.recheck.contains(&n.name)) {
             return self.open(node);
         }
         self.waiting = 0;

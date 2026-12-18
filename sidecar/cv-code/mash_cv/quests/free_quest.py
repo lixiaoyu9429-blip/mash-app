@@ -254,13 +254,26 @@ def _verify_ordeal_three_subtitle(ocr, img):
                 or not 5 <= width <= 9 or not 54 <= area <= 102):
             return False
 
-    words = cv2.copyMakeBorder(img[70:126, 1580:1858], 32, 32, 32, 32, cv2.BORDER_CONSTANT)
-    data = _ocr_region(ocr, words, FULL)
-    if data.get("error"):
+    def read(crop):
+        padded = cv2.copyMakeBorder(crop, 32, 32, 32, 32, cv2.BORDER_CONSTANT)
+        data = _ocr_region(ocr, padded, FULL)
+        if data.get("error"):
+            return []
+        return sorted((Word.read(f) for f in data["fragments"]), key=lambda t: t.x)
+
+    # The hotel icon sometimes contributes a low-confidence digit to the
+    # word crop. Never drop it and proceed: independently read the white
+    # lettering in the same frame. A conflicting clear word still vetoes.
+    crop = img[70:126, 1580:1858]
+    tokens = read(crop)
+    if "".join(t.text for t in tokens if t.score >= .86) != "ordealcall":
         return False
-    tokens = sorted((Word.read(f) for f in data["fragments"]), key=lambda t: t.x)
-    return (all(t.score >= .86 for t in tokens)
-            and "".join(t.text for t in tokens) == "ordealcall")
+    if all(t.score >= .86 for t in tokens):
+        return True
+    white = cv2.inRange(crop, (185, 185, 185), (255, 255, 255))
+    clean = read(cv2.cvtColor(white, cv2.COLOR_GRAY2BGR))
+    return (all(t.score >= .86 for t in clean)
+            and "".join(t.text for t in clean) == "ordealcall")
 
 
 def _classify(img, words, *, ocr=None):

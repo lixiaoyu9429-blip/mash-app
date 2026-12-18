@@ -313,7 +313,7 @@ export function BattlePage({
               onValueChange={(value) => setFirstClear(value === "free")}
               options={[
                 { value: "current", title: "当前关卡", description: "按下方设置执行战斗" },
-                { value: "free", title: "自由本首通（实验）", description: "仅扫描已打开的国服章节地图" },
+                { value: "free", title: "自由本首通（实验）", description: "只在当前国服章节内操作" },
               ]}
             />
           </Box>
@@ -322,16 +322,22 @@ export function BattlePage({
           <Box className="battle-panel">
             <SectionHeading rail stacked english="FIRST CLEAR">首通范围</SectionHeading>
             <OptionCardRadioGroup
+              className="battle-free-quest-scopes"
               value={scope}
               disabled={running}
               onValueChange={(value) => setScope(value as FreeQuestScope)}
               options={[
                 { value: "one", title: "仅首通一关", description: "首通后回图停止" },
                 { value: "two", title: "连续首通两关", description: "最多两关，最多六场" },
-                { value: "chapter", title: "当前章节", description: "继续扫描本章地图" },
+                { value: "chapter", title: "当前章节", description: "逐行拖图，查找并首通" },
+                { value: "survey", title: "仅扫描地图", description: "只拖图，不进关" },
               ]}
             />
-            <Text as="p" size="2" color="gray">可从章节大地图或地点列表启动。列表启动时会先回图，再重开同名地点核对首个可见的未首通自由本。沿用当前队伍和助战，不补充 AP，不申请好友。识别不确定时停止并记录。</Text>
+            <Text as="p" size="2" color="gray">
+              {scope === "survey"
+                ? "从章节大地图启动。先定位左上角，再逐行往返扫描。日志列出带数字标记的地点，不打开列表、不出击。"
+                : "可从章节大地图或地点列表启动。列表启动时会先回图，再重开同名地点核对首个可见的未首通自由本。沿用当前队伍和助战，不补充 AP，不申请好友。识别不确定时停止并记录。"}
+            </Text>
           </Box>
         ) : <>
         <Box className="battle-panel">
