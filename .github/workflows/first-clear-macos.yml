@@ -16,7 +16,8 @@ concurrency:
 jobs:
   mac:
     if: github.repository == 'lixiaoyu9429-blip/mash-app'
-    runs-on: macos-latest
+    # Keep host tests native and always ship an Apple Silicon test app.
+    runs-on: macos-15-intel
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -32,18 +33,18 @@ jobs:
           shared-key: native-tests-${{ runner.os }}-${{ runner.arch }}
       - name: Prepare locked dependencies
         run: |
-          test "$(uname -m)" = arm64
+          rustup target add aarch64-apple-darwin
           corepack enable
           corepack prepare pnpm@10.32.0 --activate
           pnpm install --frozen-lockfile
       - name: Test native first-clear and existing battle paths
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml --lib
       - name: Test frontend and build isolated app without publishing
-        run: pnpm tauri build --bundles app --config src-tauri/tauri.first-clear.conf.json
+        run: pnpm tauri build --target aarch64-apple-darwin --bundles app --config src-tauri/tauri.first-clear.conf.json
       - name: Check identifier, architecture, signature and resources
         run: |
           set -euo pipefail
-          app='src-tauri/target/release/bundle/macos/Mash First Clear.app'
+          app='src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Mash First Clear.app'
           test "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" = 'com.xiaotongx.mash.firstclear'
           exe="$(plutil -extract CFBundleExecutable raw "$app/Contents/Info.plist")"
           lipo "$app/Contents/MacOS/$exe" -verify_arch arm64
