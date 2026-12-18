@@ -248,8 +248,14 @@ impl Plan {
             Map { chapter, .. } | Detail { chapter, .. } => chapter,
             _ => unreachable!(),
         };
-        if chapter.is_empty() || self.chapter.get_or_insert_with(|| chapter.clone()) != chapter {
-            return Err("章节标题改变，禁止跨章节操作".into());
+        if chapter.is_empty() {
+            return Err("章节标题为空，禁止跨章节操作".into());
+        }
+        let expected = self.chapter.get_or_insert_with(|| chapter.clone());
+        if expected != chapter {
+            return Err(format!(
+                "章节标题改变，期望「{expected}」，实际「{chapter}」，禁止跨章节操作"
+            ));
         }
         match frame.page {
             Map { view, nodes, .. } => self.map(view, nodes),

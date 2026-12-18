@@ -77,6 +77,11 @@ def _weekly_hud(word):
             and re.fullmatch(r"周常任务|完成\d+/\d+|剩余\d+[天日小时分]", word.text))
 
 
+def _place_name(name):
+    # The new badge and the location panel can use different glyphs for 别.
+    return "特别航路" if name == "特別航路" else name
+
+
 def _nodes(img, words):
     hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
     mask = cv2.inRange(hsv, (0, 110, 145), (23, 255, 255))
@@ -104,7 +109,7 @@ def _nodes(img, words):
                   and re.search(r"[\u4e00-\u9fffA-Za-z]", t.text)]
         if any(NON_FREE.search(t.text) for t in labels):
             continue
-        name = _one(labels, "红点对应的地点名称无法唯一确认")
+        name = _place_name(_one(labels, "红点对应的地点名称无法唯一确认"))
         if any(n["name"] == name for n in nodes):
             raise Uncertain("多个地点名称相同")
         nodes.append({"name": name, "x": round(bx - .034, 4), "y": round(by + .066, 4)})
@@ -199,17 +204,49 @@ def _rows(img, words, *, bottom=True):
     return sorted(rows, key=lambda row: row["y"])
 
 
-def _classify(img, words):
+def _chapter_lines(words):
+    title = sorted((t for t in words if t.x > .60 and t.y < .064 and t.score >= .85),
+                   key=lambda t: t.x)
+    subtitle = sorted((t for t in words if t.x > .61 and .064 <= t.y < .12 and t.score >= .76),
+                      key=lambda t: t.x)
+    return "".join(t.text for t in title), "".join(t.text for t in subtitle)
+
+
+def _recheck_ordeal_three(ocr, img, sub):
+    # A map label behind the heading can turn 肇 into 擘. The misread is
+    # only a reason to read the pixels again, never an accepted chapter ID.
+    reason = "无法复核原型肇始的章节标题及编号"
+    if ocr is None or sub not in ("ordealcalliii", "ordealcalliiii", "ordealcalliiiii"):
+        raise Uncertain(reason)
+
+    def lines(left, height):
+        data = _ocr_region(ocr, img, dict(x=left, y=0, w=1-left, h=height))
+        if data.get("error"):
+            raise Uncertain(reason)
+        return _chapter_lines([Word.read(f) for f in data["fragments"]])
+
+    title, number = lines(.55, .17)
+    if title != "新灵长后继战原型肇始":
+        raise Uncertain(reason)
+    # A trailing stroke can be read as extra I's. A tighter crop must
+    # independently resolve the exact number before the runner sees a map.
+    if number in ("ordealcalliiii", "ordealcalliiiii"):
+        _, number = lines(.65, .142)
+    if number != "ordealcalliii":
+        raise Uncertain(reason)
+    return title
+
+
+def _classify(img, words, *, ocr=None):
     nav = _one([t for t in words if t.text in ("关闭", "返回") and .046 < t.x < .121
                 and .023 < t.y < .087], "缺少地图导航")
     if not any(t.text == "菜单" and t.x > .87 and .86 < t.y < .96 and t.score >= .86 for t in words):
         raise Uncertain("未确认地图菜单")
-    heading = sorted([t for t in words if t.x > .60 and t.y < .064 and t.score >= .85],
-                     key=lambda t: t.x)
-    chapter = "".join(t.text for t in heading)
-    sub = "".join(t.text for t in words if t.x > .61 and .064 <= t.y < .12 and t.score >= .76)
+    chapter, sub = _chapter_lines(words)
     if len(chapter) < 2 or not CHAPTER.search(chapter + sub) or NON_FREE.search(chapter + sub):
         raise Uncertain("未确认常驻章节标题")
+    if chapter == "新灵长后继战原型擘始":
+        chapter = _recheck_ordeal_three(ocr, img, sub)
     if nav == "返回":
         if any(t.text == "任务进行度" and t.x > .68 for t in words):
             raise Uncertain("地图与列表标记冲突")
@@ -218,7 +255,7 @@ def _classify(img, words):
     place = _one([t for t in words if abs(t.x-.275) < .037 and abs(t.y-.675) < .024],
                  "无法确认地点名称")
     top, bottom = _scroll(img)
-    return dict(kind="detail", chapter=chapter, place=place, top=top, bottom=bottom,
+    return dict(kind="detail", chapter=chapter, place=_place_name(place), top=top, bottom=bottom,
                 view=_view_id(img[150:875, 945:1840], detail=True),
                 rows=_rows(img, words, bottom=bottom))
 
@@ -245,6 +282,6 @@ def inspect(ocr, settings, store, frame):
     if data.get("error"):
         return dict(kind="unknown", reason=data["error"])
     try:
-        return _classify(img, [Word.read(f) for f in data["fragments"]])
+        return _classify(img, [Word.read(f) for f in data["fragments"]], ocr=ocr)
     except Uncertain as error:
         return dict(kind="unknown", reason=str(error))

@@ -43,6 +43,44 @@ def cn(cv_session):
     return cv_session
 
 
+def test_ordeal_three_overlay_needs_exact_recheck_of_title_and_number(monkeypatch):
+    frame = np.zeros((1080, 1920, 3), np.uint8)
+    words = [word("返回", .08, .05), word("菜单", .92, .91),
+             word("新灵长后继战原型擘始", .84, .04), word("ordealcalliiiii", .92, .09)]
+
+    def crop(title, number, confidence=.95):
+        def fragment(text, y):
+            return dict(text=text, ocrConfidence=confidence,
+                        region=dict(x=.72, y=y, w=.2, h=.03))
+        return dict(fragments=[fragment(title, .015), fragment(number, .075)])
+
+    expected = "新灵长后继战原型肇始"
+    reads = iter([crop(expected, "Ordeal Call ⅢII"), crop(expected, "Ordeal Call Ⅲ")])
+    monkeypatch.setattr(fq, "_ocr_region", lambda *_: next(reads))
+    assert fq._classify(frame, words, ocr=object())["chapter"] == expected
+    # Ordinary frame recognition must not invoke the fallback.
+    clean = words[:2] + [word(expected, .84, .04), word("ordealcalliii", .92, .09)]
+    assert fq._classify(frame, clean, ocr=object())["chapter"] == expected
+    for bad in [crop(expected, "Ordeal Call Ⅱ"), crop(expected, "Ordeal Call Ⅲ", .46),
+                crop("新灵长后继战原型擘始", "Ordeal Call Ⅲ"), {"error": "failed"}]:
+        monkeypatch.setattr(fq, "_ocr_region", lambda *_: bad)
+        with pytest.raises(fq.Uncertain):
+            fq._classify(frame, words, ocr=object())
+    with pytest.raises(fq.Uncertain):
+        fq._classify(frame, words[:3] + [word("ordealcallii", .92, .09)], ocr=object())
+
+
+def test_unlocked_place_uses_same_name_on_both_pages():
+    frame = np.zeros((1080, 1920, 3), np.uint8)
+    cv2.circle(frame, (1325, 410), 30, (0, 95, 245), -1)
+    cv2.putText(frame, "1", (1310, 425), cv2.FONT_HERSHEY_SIMPLEX, 1.4, (255, 255, 255), 4)
+    node, = fq._nodes(frame, [word("特別航路", .65, .51)])
+    for name in ("特别航路", "特別航路"):
+        words = [replace(t, text=name) if t.text == "外围部" else t for t in sample_words()]
+        assert fq._classify(image("cn_location_detail.jpg"), words)["place"] == node["name"] == "特别航路"
+    assert fq._place_name("其他航路") == "其他航路"
+
+
 def test_named_badges_keep_identity_when_map_moves_and_ignore_hud():
     labels = ["外围部", "生产部农地", "维持部本部", "生产部本部", "维持部商业街", "警防部广场", "警防部本部"]
     coords = [(.230, .412), (.351, .577), (.673, .589), (.205, .681), (.880, .751),

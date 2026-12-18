@@ -625,3 +625,33 @@ fn final_reward_and_confirmed_bare_map_can_finish_immediately() {
     };
     assert_eq!(r.0.resume(resume), Ok(Step::Verified("宅邸残迹".into())));
 }
+
+#[test]
+fn unlocked_node_needs_new_frames_and_never_overrides_a_chapter_mismatch() {
+    let mut r = Replay::started();
+    r.win();
+    assert_eq!(r.pair(QuestPage::Reward { y: 0.9 }), Ok(Step::Reward(0.9)));
+    // The previous node disappears and a previously invisible location opens.
+    let after = map(&["乙"], 0.64);
+    let Step::Settled(_, resume) = r.pair(after.clone()).unwrap() else {
+        panic!("expected a single confirmed clear");
+    };
+    assert_eq!(r.0.resume(resume), Ok(Step::Wait));
+    assert_eq!(r.frame(after.clone()), Ok(Step::Wait));
+    assert_eq!(
+        r.frame(after.clone()),
+        Ok(Step::Open("乙".into(), 0.64, 0.45))
+    );
+    assert_eq!(r.pair(list("乙", Some(3))), Ok(Step::Close));
+
+    let mut r = Replay::started();
+    r.win();
+    assert_eq!(r.pair(QuestPage::Reward { y: 0.9 }), Ok(Step::Reward(0.9)));
+    let mut other = after;
+    if let QuestPage::Map { chapter, .. } = &mut other {
+        *chapter = "冬木改".into();
+    }
+    let reason = r.pair(other).unwrap_err();
+    assert!(reason.contains("期望「冬木」") && reason.contains("实际「冬木改」"));
+    assert!(reason.contains("禁止跨章节操作"));
+}
